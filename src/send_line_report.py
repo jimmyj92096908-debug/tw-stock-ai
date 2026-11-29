@@ -15,8 +15,10 @@ from psycopg.rows import dict_row
 # Support both entry points without changing the webhook or sending messages.
 if __package__:
     from .current_official_listing import CURRENT_OFFICIAL_LISTED_CTE
+    from .line_push_safety import private_recipients, check_free_quota, safe_push
 else:
     from current_official_listing import CURRENT_OFFICIAL_LISTED_CTE
+    from line_push_safety import private_recipients, check_free_quota, safe_push
 
 LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push"
 
@@ -171,6 +173,7 @@ def format_report(data: dict[str, Any]) -> str:
         f"三大法人：{inst['latest_date'] or '無資料'}，{int(inst['rows'] or 0):,} 筆",
         f"融資融券：{margin['latest_date'] or '無資料'}，{int(margin['rows'] or 0):,} 筆",
         "",
+        "AI 模型：尚未核准正式預測，本報告僅呈現既有資料與評分。",
         "綜合分數觀察名單（非買賣指令）：",
     ]
     if not data["top"]:
@@ -209,7 +212,7 @@ def _already_sent(conn, event_id: str) -> bool:
         return cur.fetchone() is not None
 
 
-def send_report(database_url: str, token: str, data: dict[str, Any], message: str) -> int:
+def send_report(database_url: str, token: str, data: dict[str, Any], message: str, *, private_mode: bool = False) -> int:
     if not token:
         raise RuntimeError("缺少 LINE_CHANNEL_ACCESS_TOKEN；請在 GitHub Actions Secrets 設定")
     if not data["recipients"]:
@@ -223,12 +226,16 @@ def send_report(database_url: str, token: str, data: dict[str, Any], message: st
             if _already_sent(conn, event_id):
                 print(f"已發送過 {data['trade_date']} 每日報告，略過一位收件者")
                 continue
-            response = requests.post(
-                LINE_PUSH_URL,
-                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                json={"to": user_id, "messages": [{"type": "text", "text": message}]},
-                timeout=30,
-            )
+            if private_mode:
+                check_free_quota(token)
+                response = safe_push(token, user_id, message)
+            else:
+                response = requests.post(
+                    LINE_PUSH_URL,
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                    json={"to": user_id, "messages": [{"type": "text", "text": message}]},
+                    timeout=30,
+                )
             if response.status_code >= 300:
                 # A rejected individual message must not prevent *later*
                 # recipients getting the same day's report. Never log a LINE
@@ -276,7 +283,10 @@ def main() -> None:
         print("\nDRY RUN：未發送 LINE。")
         return
     validate_send_readiness(data)
-    sent = send_report(database_url, os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", ""), data, message)
+    data = dict(data, recipients=private_recipients(
+        data["recipients"], os.environ.get("LINE_REPORT_OWNER_USER_ID", "")
+    ))
+    sent = send_report(database_url, os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", ""), data, message, private_mode=True)
     print(f"LINE 每日報告已送出：{sent} 位收件者")
 
 

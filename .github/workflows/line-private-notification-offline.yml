@@ -1,0 +1,22 @@
+name: Private LINE notification offline tests
+on:
+  push:
+    branches: [line-private-notification-safety-v1]
+    paths:
+      - 'src/line_push_safety.py'
+      - 'src/send_line_report.py'
+      - 'tests/test_line_private_push_safety.py'
+      - '.github/workflows/line-private-notification-offline.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install "psycopg[binary]>=3.2,<4" requests
+      - run: python -m unittest tests.test_line_private_push_safety tests.test_send_line_report tests.test_send_line_report_delivery tests.test_send_line_report_queries -v
