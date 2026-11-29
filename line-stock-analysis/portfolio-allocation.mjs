@@ -2,6 +2,7 @@
 // Average-linkage HRP, inverse volatility and equal-weight benchmark.
 // All history is supplied by a future independently verified adapter.
 import {reviewPortfolioRisk} from './portfolio-risk-control.mjs';
+import {solveERC} from './erc-weights.mjs';
 const dateOk=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/u.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
 const blocked=reason=>({status:'BLOCKED',reason,researchOnly:true,tradeAuthorized:false});
 const sum=a=>a.reduce((x,y)=>x+y,0);
@@ -99,6 +100,20 @@ export function comparePortfolioAllocations({riskInput,history,allocationPolicy}
  if(cov.some((r,i)=>!Number.isFinite(r[i])||r[i]<=1e-12))return blocked('ALLOCATION_DEGENERATE_VARIANCE');
  const methods=[['EQUAL_WEIGHT',assets.map(()=>1)],['INVERSE_VOLATILITY',cov.map((r,i)=>1/Math.sqrt(r[i]))],['HRP_AVERAGE_LINKAGE',hrp(cov)]];
  const candidates=methods.map(([method,w])=>({method,result:candidateWeights(w,cov,assets,p,risk.stockCapBps)}));
+ const erc=solveERC(cov);
+ // Capping and rounding may destroy exact risk parity. Report BOTH the
+ // unconstrained solver diagnostics and the actual constrained risk shares.
+ const constrained=erc?candidateWeights(erc.weights,cov,assets,p,risk.stockCapBps):null;
+ let constrainedRiskShares=null;
+ if(constrained){
+  const w=constrained.weights.map(h=>h.weightBps/10000),v=variance(w,cov);
+  if(v>0)constrainedRiskShares=w.map((x,i)=>({code:assets[i].code,market:assets[i].market,share:x*sum(cov[i].map((c,j)=>c*w[j]))/v}));
+ }
+ candidates.push({method:'EQUAL_RISK_CONTRIBUTION',result:constrained,
+  diagnostics:erc?{iterations:erc.iterations,unconstrainedMaxResidual:erc.maxResidual,
+    unconstrainedRiskShares:erc.contributionShares,constrainedRiskShares,
+    constrainedParityGuaranteed:false}:null,
+  unavailableReason:erc?(constrained?null:'CONSTRAINT_CHECK_FAILED'):'COVARIANCE_OR_CONVERGENCE_BLOCKED'});
  return {status:'ALLOCATION_RESEARCH',date:risk.date,riskTier:risk.tier,riskAddGate:risk.addPermittedByCurrentRisk,
   stockCapBps:risk.stockCapBps,observations:m,annualizationSessions:252,estimator:'sample_covariance',
   researchOnly:true,tradeAuthorized:false,rebalanceAuthorized:false,candidates};

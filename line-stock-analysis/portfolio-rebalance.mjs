@@ -90,7 +90,7 @@ export function simulateRebalance({allocationInput,method,executionPolicy}={}){
  const after=exposure(cash,positions,limit);
  if(!after||base-BigInt(after.assets)!==fees+taxes)return blocked('REBALANCE_CONSERVATION_FAILED');
  return {status:'REBALANCE_RESEARCH',date:day,method,riskTier:a.riskTier,
-  before,after,limits,trades,skipped,estimatedFees:String(fees),estimatedTaxes:String(taxes),
+  before,after,limits:limit,trades,skipped,estimatedFees:String(fees),estimatedTaxes:String(taxes),
   grossTurnover:String(turnover),grossTurnoverRatio:Number(turnover)/Number(base),
   estimatedCosts:String(fees+taxes),limitsSatisfied:after.violations.length===0,
   targetWeightsMet:targets.every(t=>positions.get(t.key).shares===t.desired),
