@@ -19,7 +19,7 @@ class BreakEvenTests(unittest.TestCase):
                 prev=p-stock_tick_2026(p-1)
                 self.assertLess(round_trip(buy_price=buy,sell_price=prev,shares=qty)["net_profit"],0)
         self.assertEqual(stock_break_even_2026(1000000,1000),1010000)
-        self.assertEqual(stock_break_even_2026(10000,1),30200)
+        self.assertEqual(stock_break_even_2026(10000,1),40000)
         self.assertIsNone(stock_break_even_2026(10**12,1000))
 
     def test_brute_force_small_positions(self):

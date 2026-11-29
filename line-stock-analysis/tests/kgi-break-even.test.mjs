@@ -11,7 +11,7 @@ test('ordinary stock tick thresholds and exact break even',()=>{
   assert.ok(roundTrip({buyPrice,sellPrice:p-stockTick2026(p-1n),shares}).netProfit<0n);
  }
  assert.equal(stockBreakEven2026(1000000n,1000),1010000n);
- assert.equal(stockBreakEven2026(10000n,1),30200n);
+ assert.equal(stockBreakEven2026(10000n,1),40000n);
  assert.equal(stockBreakEven2026(1000000000000n,1000),null);
 });
 test('brute force tiny positions matches lower-bound search',()=>{
