@@ -2,8 +2,9 @@
 // Inputs must be independently verified by a future approved adapter.
 // Monetary values use integer NT$0.0001; percentages use integer basis points.
 import {roundTrip,tradeCost} from './kgi-trade-cost.mjs';
+import {replayTrailing,trailingPolicyOk} from './trailing-profit.mjs';
 const MAX=1000000000000n, BP=10000n;
-const keys=['stopLossBps','takeProfitBps','maxPositionBps','cashReserveBps','minExpectedNetBps','maxIncrementalStressLossBps'];
+const keys=['stopLossBps','maxPositionBps','cashReserveBps','minExpectedNetBps','maxIncrementalStressLossBps'];
 const bps=(n,min=1,max=10000)=>Number.isInteger(n)&&n>=min&&n<=max;
 const dateOk=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/u.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
 const validId=h=>h&&['twse','tpex'].includes(h.market)&&typeof h.code==='string'&&/^[1-9]\d{3}$/u.test(h.code)&&!['1589','1808'].includes(h.code);
@@ -21,12 +22,13 @@ function result(action,reason,extra={}){
  return {action,reason,researchOnly:true,tradeAuthorized:false,...extra};
 }
 function policyOk(p){
- return p?.ownerPolicyConfirmed===true&&keys.every(k=>bps(p[k],k==='cashReserveBps'?0:1))&&p.maxPositionBps+p.cashReserveBps<=10000;
+ return p?.ownerPolicyConfirmed===true&&keys.every(k=>bps(p[k],k==='cashReserveBps'?0:1))&&p.maxPositionBps+p.cashReserveBps<=10000&&
+ (p.takeProfitMode==='fixed'?bps(p.takeProfitBps):p.takeProfitMode==='trailing'&&trailingPolicyOk(p.trailing));
 }
 function matches(s,h,date){
  return s&&s.verified===true&&s.market===h.market&&s.code===h.code&&s.tradeDate===date;
 }
-export function evaluatePosition({snapshot,quotes,expectedTradeDate,target,policy,signal,proposedAddShares}={}){
+export function evaluatePosition({snapshot,quotes,expectedTradeDate,target,policy,signal,proposedAddShares,trailingHistory}={}){
  // This function reviews ONE existing holding; do not execute concurrent
  // proposals from a stale snapshot. All thresholds are explicitly supplied.
  if(!policyOk(policy))return result('WAIT','POLICY_NOT_CONFIRMED');
@@ -56,7 +58,17 @@ export function evaluatePosition({snapshot,quotes,expectedTradeDate,target,polic
  if(verified&&signal.thesis==='invalid')return result('STOP_LOSS_REVIEW','VERIFIED_THESIS_INVALID',metrics);
  if(value*BP>assets*BigInt(policy.maxPositionBps))return result('TRIM_REVIEW','POSITION_CAP_EXCEEDED',metrics);
  if(cash*BP<assets*BigInt(policy.cashReserveBps))return result('TRIM_REVIEW','CASH_RESERVE_SHORTFALL',metrics);
- if(net>=BigInt(policy.takeProfitBps)*entry)return result('TAKE_PROFIT_REVIEW','NET_PROFIT_TARGET',metrics);
+ if(policy.takeProfitMode==='fixed'){
+  if(net>=BigInt(policy.takeProfitBps)*entry)return result('TAKE_PROFIT_REVIEW','NET_PROFIT_TARGET',metrics);
+ }else{
+  const trail=replayTrailing({holding:h,history:trailingHistory,policy:policy.trailing,expectedTradeDate,currentClose:quotes.prices.get(h.market+':'+h.code).close});
+  metrics.trailing=trail;
+  if(trail.status==='BLOCKED')return result('WAIT',trail.reason,metrics);
+  if(trail.status==='TRIGGERED')return result('TAKE_PROFIT_REVIEW',trail.reason,metrics);
+  // A changed holding epoch must not weaken an existing active protection
+  // line. Until an approved carry-forward adapter exists, no active-trail add.
+  if(trail.status==='ACTIVE')return result('HOLD_REVIEW','ACTIVE_TRAIL_ADD_REBASE_UNVERIFIED',metrics);
+ }
  // No averaging down, no addition while net loss, and no invented forecasts.
  if(net<0n)return result('HOLD_REVIEW','ADD_BLOCKED_NET_LOSS',metrics);
  if(!verified||signal.thesis!=='valid')return result('WAIT','SIGNAL_NOT_VERIFIED',metrics);

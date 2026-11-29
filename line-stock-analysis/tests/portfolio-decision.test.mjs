@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {evaluatePosition} from '../portfolio-decision.mjs';
 const day='2026-11-30',target={market:'twse',code:'2330'};
 const holding={...target,shares:1000,cost:'1000000'};
-const policy={ownerPolicyConfirmed:true,stopLossBps:500,takeProfitBps:1500,maxPositionBps:3000,cashReserveBps:2000,minExpectedNetBps:200,maxIncrementalStressLossBps:100};
+const policy={ownerPolicyConfirmed:true,takeProfitMode:'fixed',stopLossBps:500,takeProfitBps:1500,maxPositionBps:3000,cashReserveBps:2000,minExpectedNetBps:200,maxIncrementalStressLossBps:100};
 const signal={...target,tradeDate:day,verified:true,thesis:'valid',modelReleaseApproved:true,forecastApproved:true,marketRegime:'favorable',trendConfirmed:true,portfolioRiskPass:true,sectorRiskPass:true,expectedExitPrice:'120',stressExitPrice:'100'};
 function input(close='110',extra={}){
  return {snapshot:{cash:'9000000000',holdings:[holding]},quotes:{verified:true,date:day,prices:new Map([['twse:2330',{date:day,ordinaryStockVerified:true,close}]])},expectedTradeDate:day,target,policy,signal,proposedAddShares:100,...extra};
