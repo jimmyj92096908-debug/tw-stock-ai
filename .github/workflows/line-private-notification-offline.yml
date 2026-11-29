@@ -24,7 +24,7 @@ jobs:
           POSTGRES_PASSWORD: line_test
           POSTGRES_DB: line_test
         ports: ['5432:5432']
-        options: --health-cmd 'pg_isready -U line_test' --health-interval 5s --health-timeout 5s --health-retries 10
+        options: --health-cmd "pg_isready -U line_test" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       LINE_TEST_LOCAL_POSTGRES: '1'
     steps:

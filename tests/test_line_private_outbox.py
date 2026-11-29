@@ -123,3 +123,16 @@ class OutboxPostgresTests(unittest.TestCase):
         self.assertEqual(send_private_report(DSN,"mock",DATA,"report"),0)
         push.assert_not_called()
         quota.assert_not_called()
+
+    @patch("src.line_private_outbox.check_free_quota")
+    @patch("src.line_private_outbox.safe_push")
+    def test_concurrent_sender_is_refused(self,push,quota):
+        import hashlib
+        event="daily-report:2026-11-19:"+hashlib.sha256(DATA["recipients"][0].encode()).hexdigest()[:16]
+        with psycopg.connect(DSN) as conn:
+            conn.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))",(event,))
+            conn.commit()
+            with self.assertRaisesRegex(RuntimeError,"already running"):
+                send_private_report(DSN,"mock",DATA,"report")
+        push.assert_not_called()
+        quota.assert_not_called()
