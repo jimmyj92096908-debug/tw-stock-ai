@@ -4,6 +4,9 @@ on:
     branches: [line-private-notification-safety-v1]
     paths:
       - 'src/line_push_safety.py'
+      - 'src/line_private_outbox.py'
+      - 'sql/line_daily_push_outbox.sql'
+      - 'tests/test_line_private_outbox.py'
       - 'src/send_line_report.py'
       - 'tests/test_line_private_push_safety.py'
       - '.github/workflows/line-private-notification-offline.yml'
@@ -13,10 +16,21 @@ jobs:
   offline:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: line_test
+          POSTGRES_PASSWORD: line_test
+          POSTGRES_DB: line_test
+        ports: ['5432:5432']
+        options: --health-cmd 'pg_isready -U line_test' --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      LINE_TEST_LOCAL_POSTGRES: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - run: pip install "psycopg[binary]>=3.2,<4" requests
-      - run: python -m unittest tests.test_line_private_push_safety tests.test_send_line_report tests.test_send_line_report_delivery tests.test_send_line_report_queries -v
+      - run: python -m unittest tests.test_line_private_push_safety tests.test_line_private_outbox tests.test_send_line_report tests.test_send_line_report_delivery tests.test_send_line_report_queries -v

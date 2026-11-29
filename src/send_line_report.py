@@ -15,15 +15,17 @@ from psycopg.rows import dict_row
 # Support both entry points without changing the webhook or sending messages.
 if __package__:
     from .current_official_listing import CURRENT_OFFICIAL_LISTED_CTE
-    from .line_push_safety import private_recipients, check_free_quota, safe_push
+    from .line_push_safety import private_recipients
+    from .line_private_outbox import send_private_report
 else:
     from current_official_listing import CURRENT_OFFICIAL_LISTED_CTE
-    from line_push_safety import private_recipients, check_free_quota, safe_push
+    from line_push_safety import private_recipients
+    from line_private_outbox import send_private_report
 
 LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push"
 
 
-def load_report(database_url: str) -> dict[str, Any]:
+def load_report(database_url: str, *, include_strategy=False) -> dict[str, Any]:
     with psycopg.connect(database_url, connect_timeout=20, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT MAX(trade_date) AS trade_date FROM public.daily_prices")
@@ -95,10 +97,12 @@ def load_report(database_url: str) -> dict[str, Any]:
                 LEFT JOIN public.daily_composite_scores c
                   ON c.market=p.market AND c.stock_id=p.stock_id AND c.as_of_date=p.trade_date
                 WHERE p.trade_date=%s AND p.close IS NOT NULL AND c.total_score IS NOT NULL
+                  AND p.stock_id NOT IN ('1589','1808')
                 ORDER BY c.total_score DESC, p.market, p.stock_id
                 LIMIT 10
             """, (score_date,))
             top = cur.fetchall()
+            strategies = load_strategy_rankings(cur, score_date) if include_strategy else None
             cur.execute("""
                 SELECT DISTINCT line_user_id
                 FROM public.line_messages
@@ -112,7 +116,36 @@ def load_report(database_url: str) -> dict[str, Any]:
         "scores": dict(score_stats), "institutional": dict(institutional),
         "margin": dict(margin), "top": [dict(r) for r in top],
         "recipients": recipients,
+        **({"strategy_rankings": strategies} if include_strategy else {}),
     }
+
+
+STRATEGIES = (("short_term_score", "短線"), ("swing_score", "波段"), ("long_term_score", "長線"))
+
+
+def load_strategy_rankings(cur, score_date):
+    result = {}
+    for field, label in STRATEGIES:
+        if score_date is None:
+            result[field] = []
+            continue
+        # field is from a fixed internal allowlist, never user input.
+        cur.execute(f"""{CURRENT_OFFICIAL_LISTED_CTE}
+            SELECT p.market,p.stock_id,sm.stock_name,p.close,
+                   c.{field} AS strategy_score
+            FROM public.daily_prices p
+            JOIN public.stock_master sm USING (market,stock_id)
+            JOIN official_current_listed active
+              ON active.market=p.market AND active.stock_id=p.stock_id
+            JOIN public.daily_composite_scores c
+              ON c.market=p.market AND c.stock_id=p.stock_id AND c.as_of_date=p.trade_date
+            WHERE p.trade_date=%s AND p.close > 0
+              AND p.stock_id NOT IN ('1589','1808')
+              AND c.{field} BETWEEN 0 AND 100
+            ORDER BY c.{field} DESC,p.market,p.stock_id LIMIT 3
+        """, (score_date,))
+        result[field] = [dict(r) for r in cur.fetchall()]
+    return result
 
 
 def validate_send_readiness(data: dict[str, Any]) -> None:
@@ -190,6 +223,14 @@ def format_report(data: dict[str, Any]) -> str:
                 f" 短/波/長 {_fmt_num(row['short_term_score'])}/"
                 f"{_fmt_num(row['swing_score'])}/{_fmt_num(row['long_term_score'])}"
             )
+    if "strategy_rankings" in data:
+        for field, label in STRATEGIES:
+            lines += ["", f"{label}評分觀察前3（資料日：{score_label}）"]
+            rows = data["strategy_rankings"].get(field, [])
+            if not rows:
+                lines.append("無符合條件資料")
+            for i, row in enumerate(rows[:3], 1):
+                lines.append(f"{i}. {row['stock_id']} {row['stock_name']}｜評分 {_fmt_num(row['strategy_score'])}")
     if score_date and str(score_date) != str(trade_date):
         lines += [
             "",
@@ -217,6 +258,8 @@ def send_report(database_url: str, token: str, data: dict[str, Any], message: st
         raise RuntimeError("缺少 LINE_CHANNEL_ACCESS_TOKEN；請在 GitHub Actions Secrets 設定")
     if not data["recipients"]:
         raise RuntimeError("line_messages 沒有可通知的 LINE 使用者；請先傳訊息給官方帳號")
+    if private_mode:
+        return send_private_report(database_url, token, data, message)
     sent = 0
     rejected_recipients = 0
     with psycopg.connect(database_url, connect_timeout=20) as conn:
@@ -226,16 +269,12 @@ def send_report(database_url: str, token: str, data: dict[str, Any], message: st
             if _already_sent(conn, event_id):
                 print(f"已發送過 {data['trade_date']} 每日報告，略過一位收件者")
                 continue
-            if private_mode:
-                check_free_quota(token)
-                response = safe_push(token, user_id, message)
-            else:
-                response = requests.post(
-                    LINE_PUSH_URL,
-                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                    json={"to": user_id, "messages": [{"type": "text", "text": message}]},
-                    timeout=30,
-                )
+            response = requests.post(
+                LINE_PUSH_URL,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                json={"to": user_id, "messages": [{"type": "text", "text": message}]},
+                timeout=30,
+            )
             if response.status_code >= 300:
                 # A rejected individual message must not prevent *later*
                 # recipients getting the same day's report. Never log a LINE
@@ -276,7 +315,7 @@ def main() -> None:
     database_url = os.environ.get("DATABASE_URL")
     if not database_url:
         raise RuntimeError("缺少 DATABASE_URL")
-    data = load_report(database_url)
+    data = load_report(database_url, include_strategy=True)
     message = format_report(data)
     print(message)
     if args.dry_run:

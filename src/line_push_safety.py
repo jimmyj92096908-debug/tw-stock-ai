@@ -57,13 +57,13 @@ class Accepted:
     status_code: int = 200
 
 
-def safe_push(token, user, message):
+def safe_push(token, user, message, *, retry_key=None):
     """One bounded retry, same UUID and exact payload; never follow redirects.
 
     A 409 with an accepted request ID is API acceptance, not proof of delivery.
-    Cross-process retry protection requires a durable outbox (not implemented).
+    The caller must persist retry_key before transmission for restart safety.
     """
-    key = str(uuid.uuid4())
+    key = str(uuid.UUID(str(retry_key))) if retry_key is not None else str(uuid.uuid4())
     headers = {"Authorization": "Bearer " + token,
                "Content-Type": "application/json", "X-Line-Retry-Key": key}
     payload = {"to": user, "messages": [{"type": "text", "text": message}]}
