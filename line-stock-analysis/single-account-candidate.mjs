@@ -4,6 +4,7 @@
 import { verifyLineSignature, buildReplyText, parseStockCode } from './handler.mjs';
 import { planLineEvent } from './legacy-compatibility.mjs';
 import { isPrivateUiOwner } from './private-presentation.mjs';
+import {isPortfolioCommand,ownerScope,runPortfolio} from './private-portfolio.mjs';
 
 const MAX_WEBHOOK_BYTES = 256000;
 const REDELIVERY_MAX_EVENT_AGE_MS = 19 * 60 * 1000;
@@ -43,7 +44,7 @@ function response(text, status) {
 // the SQL migration and least-privilege role are separately approved.
 export function createSingleAccountCandidate({
   query, store, sendReply, lookupExactStockName, channelSecret,
-  enabled = true, standaloneChipEnabled = false, privateUiEnabled = false, privateUiOwner = '', now = Date.now
+  enabled = true, standaloneChipEnabled = false, privateUiEnabled = false, privateUiOwner = '', portfolioEnabled=false, portfolioOwner='', portfolioStore, portfolioQuotes, portfolioEligible, now = Date.now
 }) {
   return async function fetchHandler(request) {
     const path = new URL(request.url).pathname;
@@ -85,6 +86,29 @@ export function createSingleAccountCandidate({
         return response('Missing event ID', 400);
       }
 
+      // Reserved financial commands never enter the ordinary inbound text log.
+      if(isPortfolioCommand(event.message.text)){
+        const scope=ownerScope(portfolioEnabled,portfolioOwner,event.source.userId);
+        if(!isReplyTokenEligible(event,receivedAtMs,now()))continue;
+        if(!scope || !portfolioStore || typeof portfolioQuotes!=='function' || typeof portfolioEligible!=='function'){
+          // Do not record or echo private amounts, even on disabled/non-owner requests.
+          continue;
+        }
+        let claim;
+        try{claim=await store.claimReply(event.webhookEventId)}catch{return response('Temporary claim failure',502)}
+        if(!claim.acquired){if(claim.reason==='busy')return response('Reply in progress',503);continue}
+        const id=event.webhookEventId,key=claim.attemptKey;
+        try{
+          const answer=await runPortfolio({text:event.message.text,scope,eventId:id,store:portfolioStore,loadQuotes:portfolioQuotes,eligible:portfolioEligible});
+          if(!isReplyTokenEligible(event,receivedAtMs,now()))throw Error('Reply expired');
+          await sendReply(event.replyToken,answer.slice(0,4900));
+          await store.completeReply(id,key);
+        }catch{
+          try{await store.failReply(id,key)}catch{}
+          return response('Temporary portfolio failure',502);
+        }
+        continue;
+      }
       const parsed = parseStockCode(event.message.text);
       let matchedBareName = false;
       if (parsed.kind === 'name' && !parsed.explicit &&

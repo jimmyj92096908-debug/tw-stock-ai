@@ -4,6 +4,8 @@
 import { createHmac } from 'node:crypto';
 import { parseStockCode, verifyLineSignature } from './handler.mjs';
 
+import {isPortfolioCommand} from './private-portfolio.mjs';
+
 const STOCK_KINDS=new Set(['stock','rank','list','excluded','status','research','help','market','strategy']);
 const MAX_BYTES=256000;
 
@@ -116,6 +118,14 @@ export function createSingleAccountGateway({
 
     const stocks=[],legacy=[];
     for (const event of payload.events) {
+      if(event?.message?.type==='text' && isPortfolioCommand(event.message.text)) {
+        // Never relay reserved portfolio text to legacy (including group/malformed events).
+        if(event.type==='message' && event.mode!=='standby' && event.source?.type==='user' &&
+           typeof event.source.userId==='string' && event.source.userId &&
+           typeof event.webhookEventId==='string' && event.webhookEventId &&
+           typeof event.replyToken==='string' && event.replyToken)stocks.push(event);
+        continue;
+      }
       if(isStockCommandEvent(event)) {
         stocks.push(event);
       } else if(isBareNameEvent(event) && typeof lookupExactStockName==='function') {
