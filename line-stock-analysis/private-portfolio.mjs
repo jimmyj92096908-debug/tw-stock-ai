@@ -1,9 +1,10 @@
 // Candidate only. No broker connection, no order placement, no production adapter.
 import {createHash} from 'node:crypto';
+import {roundTrip} from './kgi-trade-cost.mjs';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const MAX=1000000000000n; // scaled NT dollars (1/10000); max per-share/cash field NT$100m
 const EXCLUDED=new Set(['1589','1808']);
-const HELP='持股設定 上市 2330 1000 500（股數、每股平均成本）\n持股刪除 上市 2330\n現金設定 100000\n持股／資產配置／風險\n僅登記或更新帳面持股，不會買賣股票。';
+const HELP='持股設定 上市 2330 1000 500（股數、未含手續費的每股平均成交成本）\n持股刪除 上市 2330\n現金設定 100000\n持股／資產配置／風險\n僅登記或更新帳面持股，不會買賣股票。';
 const PREFIX=/^(持股設定|持股刪除|現金設定|持股|我的持股|資產配置|風險|投資組合)(?:\s|$)/u;
 export function isPortfolioCommand(text){
  return typeof text==='string'&&PREFIX.test(text.normalize('NFKC').trim());
@@ -45,7 +46,7 @@ function pct(a,b){
  const n=(a*10000n+b/2n)/b;
  return String(n/100n)+'.'+String(n%100n).padStart(2,'0')+'%';
 }
-export function portfolioReport(snapshot,quotes){
+export function portfolioReport(snapshot,quotes,{discountBps=10000}={}){
  if(!snapshot||!Array.isArray(snapshot.holdings)||snapshot.holdings.length>50)throw Error('Invalid portfolio');
  const cash=snapshot.cash==null?null:BigInt(snapshot.cash);
  if(cash!==null&&cash<0n)throw Error('Invalid cash');
@@ -53,7 +54,7 @@ export function portfolioReport(snapshot,quotes){
  const dayOk=typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/u.test(date);
  const entries=quotes?.prices instanceof Map?quotes.prices:new Map();
  const lines=['私人投資組合｜帳面登記','行情資料日：'+(dayOk?date:'尚無'), '現金：'+(cash===null?'尚未設定':'NT$'+money(cash))];
- let value=0n,basis=0n,missing=0,max=0n;
+ let value=0n,basis=0n,missing=0,max=0n,buyFees=0n,sellFees=0n,sellTax=0n,net=0n;
  const evaluated=[],seen=new Set();
  for(const h of snapshot.holdings){
   const k=h.market+':'+h.code;
@@ -65,6 +66,9 @@ export function portfolioReport(snapshot,quotes){
   const quote=entries.get(k),p=dayOk&&quote?.date===date?scaled(quote.close):null;
   if(p===null||p<=0n){missing++;evaluated.push({h,v:null,b});continue}
   const v=p*BigInt(h.shares);value+=v;if(v>max)max=v;
+  // No actual historical order history: estimate one entry/exit per lot type.
+  const r=roundTrip({buyPrice:cost,sellPrice:p,shares:h.shares,discountBps,product:'stock'});
+  buyFees+=r.buy.fee;sellFees+=r.sell.fee;sellTax+=r.sell.tax;net+=r.netProfit;
   evaluated.push({h,v,b});
  }
  const complete=missing===0&&cash!==null;
@@ -76,13 +80,19 @@ export function portfolioReport(snapshot,quotes){
  if(evaluated.length>20)lines.push('其餘 '+(evaluated.length-20)+' 檔已納入合計，未逐檔顯示。');
  if(!evaluated.length)lines.push('尚未登記持股。');
  lines.push('持股成本合計 NT$'+money(basis));
- if(missing===0)lines.push('股票市值 NT$'+money(value),'未實現價差 NT$'+money(value-basis));
+ if(missing===0){
+  lines.push('股票市值 NT$'+money(value),'未實現價差 NT$'+money(value-basis),
+   '凱基牌告費率試算｜折扣 '+String(discountBps/100)+'%',
+   '估計買進手續費 NT$'+money(buyFees),'估計賣出手續費 NT$'+money(sellFees),
+   '估計賣出證交稅 NT$'+money(sellTax),'估計扣費淨損益 NT$'+money(net),
+   '估計股票清算淨額 NT$'+money(value-sellFees-sellTax));
+ }
  else lines.push('缺少同日行情 '+missing+' 檔；不顯示完整市值、損益或配置比例。');
  if(complete){
   lines.push('總資產 NT$'+money(total),'現金占比 '+pct(cash,total),'最大單股曝險 '+pct(max,total));
   if(total>0n&&max*100n>total*30n)lines.push('集中度觀察：單股占總資產超過 30%（示範警戒值，非交易指令）。');
  }else lines.push('現金或行情不足，總資產及集中度不可計算。');
- lines.push('未計手續費、稅、股息與已實現損益；非即時報價。','不會自動下單；未核准 AI 預測不使用。');
+ lines.push('費稅以一般股票、整零股各一筆、未含費平均成交成本及整元向上取整估計；實際依凱基對帳單。','市值與現金不重複扣除歷史買進費；未計股息、已實現損益、滑價；非即時報價。','不會自動下單；未核准 AI 預測不使用。');
  return lines.join('\n');
 }
 export async function runPortfolio({text,scope,eventId,store,loadQuotes,eligible}){

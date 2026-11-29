@@ -1,0 +1,74 @@
+[
+  {
+    "price": 1000000,
+    "shares": 1000,
+    "side": "buy",
+    "product": "stock",
+    "discount_bps": 10000,
+    "fee": 1430000,
+    "tax": 0,
+    "cash": 1001430000
+  },
+  {
+    "price": 1000000,
+    "shares": 1000,
+    "side": "sell",
+    "product": "stock",
+    "discount_bps": 10000,
+    "fee": 1430000,
+    "tax": 3000000,
+    "cash": 995570000
+  },
+  {
+    "price": 1000000,
+    "shares": 1000,
+    "side": "sell",
+    "product": "stock",
+    "discount_bps": 6000,
+    "fee": 860000,
+    "tax": 3000000,
+    "cash": 996140000
+  },
+  {
+    "price": 200000,
+    "shares": 1,
+    "side": "sell",
+    "product": "stock",
+    "discount_bps": 10000,
+    "fee": 10000,
+    "tax": 10000,
+    "cash": 180000
+  },
+  {
+    "price": 10000,
+    "shares": 1001,
+    "side": "sell",
+    "product": "stock",
+    "discount_bps": 10000,
+    "fee": 210000,
+    "tax": 40000,
+    "cash": 9760000
+  },
+  {
+    "price": 1000000,
+    "shares": 1000,
+    "side": "sell",
+    "product": "stock_etf",
+    "discount_bps": 10000,
+    "fee": 1430000,
+    "tax": 1000000,
+    "cash": 997570000
+  },
+  {
+    "price": 1000000,
+    "shares": 1000,
+    "side": "sell",
+    "product": "stock_daytrade",
+    "discount_bps": 10000,
+    "trade_date": "2027-12-31",
+    "day_trade_verified": true,
+    "fee": 1430000,
+    "tax": 1500000,
+    "cash": 997070000
+  }
+]
