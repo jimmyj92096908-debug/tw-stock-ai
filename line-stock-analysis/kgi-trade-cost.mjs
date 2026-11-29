@@ -34,3 +34,43 @@ export function roundTrip({buyPrice,sellPrice,shares,product='stock',discountBps
  const sell=tradeCost({...common,price:sellPrice,side:'sell'});
  return {buy,sell,netProfit:sell.cash-buy.cash,totalCosts:buy.fee+sell.fee+sell.tax};
 }
+
+// Ordinary-stock price grid applicable on the reviewed 2026-11-30 date.
+// The announced 2027-07-05 change is deliberately not applied early.
+// This is a reference threshold, not an executable order or daily limit check.
+const MAX_PRICE=1000000000000n;
+export function stockTick2026(price){
+ if(typeof price!=='bigint'||price<=0n||price>MAX_PRICE)throw Error('Invalid stock price');
+ return price<100000n?100n:price<500000n?500n:price<1000000n?1000n:
+ price<5000000n?5000n:price<10000000n?10000n:50000n;
+}
+function continuousSellNumerator(price,shares){
+ let net=0n;
+ for(const [qty,min] of [[shares-shares%1000,20n],[shares%1000,1n]]){
+  if(!qty)continue;
+  const gross=price*BigInt(qty),minimum=min*UNIT*RATE_DEN, proportional=gross*1425n;
+  net+=gross*(RATE_DEN-3000n)-(minimum>proportional?minimum:proportional);
+ }
+ return net;
+}
+export function stockBreakEven2026(buyPrice,shares){
+ const buy=tradeCost({price:buyPrice,shares,side:'buy'});
+ const need=buy.cash*RATE_DEN;
+ // The continuous relaxation is monotone and is an upper bound on actual
+ // proceeds. It locates a rigorous lower bound for the first passing tick.
+ if(continuousSellNumerator(MAX_PRICE,shares)<need)return null;
+ let lo=1n,hi=MAX_PRICE;
+ while(lo<hi){
+  const mid=(lo+hi)/2n;
+  if(continuousSellNumerator(mid,shares)>=need)hi=mid;
+  else lo=mid+1n;
+ }
+ let p=ceilDiv(lo,stockTick2026(lo))*stockTick2026(lo);
+ // Rounded fees need not be monotone at tiny lot sizes. Check every legal
+ // tick from the lower bound, not binary search on rounded net proceeds.
+ for(let i=0;i<1000&&p<=MAX_PRICE;i++){
+  if(tradeCost({price:p,shares,side:'sell'}).cash>=buy.cash)return p;
+  p+=stockTick2026(p);
+ }
+ return null;
+}
