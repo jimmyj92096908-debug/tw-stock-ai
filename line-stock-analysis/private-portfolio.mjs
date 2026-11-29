@@ -1,13 +1,14 @@
 // Candidate only. No broker connection, no order placement, no production adapter.
 import {createHash} from 'node:crypto';
 import {roundTrip,stockBreakEven2026} from './kgi-trade-cost.mjs';
+import {isAlertCommand,parseAlert,ALERT_HELP,formatRules,planAlerts,formatAlertPreview} from './private-alerts.mjs';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const MAX=1000000000000n; // scaled NT dollars (1/10000); max per-share/cash field NT$100m
 const EXCLUDED=new Set(['1589','1808']);
 const HELP='持股設定 上市 2330 1000 500（股數、未含手續費的每股平均成交成本）\n持股刪除 上市 2330\n現金設定 100000\n持股／資產配置／風險\n僅登記或更新帳面持股，不會買賣股票。';
 const PREFIX=/^(持股設定|持股刪除|現金設定|持股|我的持股|資產配置|風險|投資組合)(?:\s|$)/u;
 export function isPortfolioCommand(text){
- return typeof text==='string'&&PREFIX.test(text.normalize('NFKC').trim());
+ return isAlertCommand(text)||(typeof text==='string'&&PREFIX.test(text.normalize('NFKC').trim()));
 }
 function scaled(s){
  if(typeof s!=='string'||!/^\d{1,9}(?:\.\d{1,4})?$/u.test(s))return null;
@@ -103,6 +104,21 @@ export function portfolioReport(snapshot,quotes){
 }
 export async function runPortfolio({text,scope,eventId,store,loadQuotes,eligible}){
  if(!/^[a-f0-9]{64}$/u.test(scope||'')||!store)return '私人持股功能尚未啟用。';
+ if(isAlertCommand(text)){
+  const a=parseAlert(text);
+  if(a.kind==='invalid')return ALERT_HELP;
+  if(typeof store.readAlerts!=='function')return '提醒功能尚未啟用。';
+  if(a.kind==='alert_list')return formatRules(await store.readAlerts(scope));
+  if(a.kind==='alert_preview'){
+   const rules=await store.readAlerts(scope),snapshot=await store.read(scope);
+   const keys=[...new Map([...snapshot.holdings,...rules].map(h=>[h.market+':'+h.code,{market:h.market,code:h.code}])).values()];
+   const quotes=await loadQuotes(keys);
+   return formatAlertPreview(planAlerts({scope,rules,holdings:snapshot.holdings,quotes,expectedTradeDate:quotes?.expectedTradeDate}));
+  }
+  if(a.kind==='alert_set'&&!(await eligible(a.market,a.code)))return '股票未通過現行官方名單驗證，未設定提醒。';
+  const result=await store.apply(scope,eventId,a);
+  return result==='duplicate'?'此筆提醒設定已處理。':'提醒設定已更新；目前僅供預覽，未啟用自動推播。';
+ }
  const cmd=parsePortfolio(text);
  if(!cmd||cmd.kind==='invalid')return HELP;
  if(cmd.kind==='read') {

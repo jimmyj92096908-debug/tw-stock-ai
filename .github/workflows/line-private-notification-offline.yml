@@ -13,6 +13,7 @@ on:
       - 'src/line_private_outbox.py'
       - 'sql/line_daily_push_outbox.sql'
       - 'sql/line_private_portfolio.sql'
+      - 'sql/line_private_alert_rule.sql'
       - 'tests/test_line_private_outbox.py'
       - 'src/send_line_report.py'
       - 'tests/test_line_private_push_safety.py'

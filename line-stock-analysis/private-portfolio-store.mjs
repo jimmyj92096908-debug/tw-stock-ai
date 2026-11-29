@@ -1,5 +1,6 @@
 // Dedicated transaction connection required; never pass production owner credentials.
 import {createHash} from 'node:crypto';
+import {validRule} from './private-alerts.mjs';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 function scopeOk(s){if(!/^[a-f0-9]{64}$/u.test(s||''))throw Error('Invalid scope')}
 export function createPortfolioStore(connect){
@@ -21,8 +22,15 @@ export function createPortfolioStore(connect){
     return {cash:a.rows[0]?.cash??null,holdings:h.rows};
    });
   },
+  async readAlerts(scope){
+   return tx(scope,async db=>{
+    await db.query('SET TRANSACTION READ ONLY');
+    const r=await db.query('SELECT market,stock_id AS code,rule_kind AS "ruleKind",threshold_scaled::text AS threshold FROM public.line_private_alert_rule WHERE owner_scope=$1 ORDER BY market,stock_id,rule_kind',[scope]);
+    return r.rows;
+   });
+  },
   async apply(scope,event,cmd){
-   if(typeof event!=='string'||!event||event.length>256||!['set','delete','cash'].includes(cmd?.kind))throw Error('Invalid mutation');
+   if(typeof event!=='string'||!event||event.length>256||!['set','delete','cash','alert_set','alert_delete'].includes(cmd?.kind))throw Error('Invalid mutation');
    return tx(scope,async db=>{
     await db.query('INSERT INTO public.line_private_portfolio_account(owner_scope) VALUES($1) ON CONFLICT DO NOTHING',[scope]);
     await db.query('SELECT owner_scope FROM public.line_private_portfolio_account WHERE owner_scope=$1 FOR UPDATE',[scope]);
@@ -32,7 +40,14 @@ export function createPortfolioStore(connect){
      if(old.rows[0].command_hash!==ch)throw Error('Event payload mismatch');
      return 'duplicate';
     }
-    if(cmd.kind==='cash'){
+    if(cmd.kind==='alert_set'){
+     if(!validRule(cmd))throw Error('Invalid rule');
+     const n=await db.query('SELECT COUNT(*)::int AS n,COUNT(*) FILTER(WHERE market=$2 AND stock_id=$3 AND rule_kind=$4)::int AS existing FROM public.line_private_alert_rule WHERE owner_scope=$1',[scope,cmd.market,cmd.code,cmd.ruleKind]);
+     if(n.rows[0].n>=100&&!n.rows[0].existing)throw Error('Alert limit reached');
+     await db.query('INSERT INTO public.line_private_alert_rule(owner_scope,market,stock_id,rule_kind,threshold_scaled) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner_scope,market,stock_id,rule_kind) DO UPDATE SET threshold_scaled=EXCLUDED.threshold_scaled',[scope,cmd.market,cmd.code,cmd.ruleKind,cmd.threshold]);
+    }else if(cmd.kind==='alert_delete'){
+     await db.query('DELETE FROM public.line_private_alert_rule WHERE owner_scope=$1 AND market=$2 AND stock_id=$3 AND rule_kind=$4',[scope,cmd.market,cmd.code,cmd.ruleKind]);
+    }else if(cmd.kind==='cash'){
      await db.query('UPDATE public.line_private_portfolio_account SET cash_scaled=$2 WHERE owner_scope=$1',[scope,cmd.cash]);
     }else if(cmd.kind==='delete'){
      await db.query('DELETE FROM public.line_private_portfolio_holding WHERE owner_scope=$1 AND market=$2 AND stock_id=$3',[scope,cmd.market,cmd.code]);
