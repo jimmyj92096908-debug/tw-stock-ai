@@ -16,7 +16,10 @@ export function trailingPolicyOk(p){
  int(p.atrMultiplierHundredths,100,1000)&&typeof p.breakEvenFloor==='boolean';
 }
 function blocked(reason){return {status:'BLOCKED',reason,researchOnly:true,tradeAuthorized:false}}
-export function replayTrailing({holding,history,policy,expectedTradeDate,currentClose}={}){
+export function replayTrailing(input={}){
+ return replayEpoch(input,null);
+}
+function replayEpoch({holding,history,policy,expectedTradeDate,currentClose}={},seed){
  if(!trailingPolicyOk(policy))return blocked('TRAILING_POLICY_INVALID');
  if(!holding||!['twse','tpex'].includes(holding.market)||typeof holding.code!=='string'||
  !/^[1-9]\d{3}$/u.test(holding.code)||['1589','1808'].includes(holding.code)||
@@ -38,7 +41,12 @@ export function replayTrailing({holding,history,policy,expectedTradeDate,current
  if(observed===null||scaled(history.rows.at(-1)?.close)!==observed)return blocked('TRAILING_CURRENT_CLOSE_MISMATCH');
  const floor=policy.breakEvenFloor?stockBreakEven2026(cost,holding.shares):0n;
  if(floor===null)return blocked('TRAILING_BREAK_EVEN_UNAVAILABLE');
- let high=0n,line=0n,activatedOn=null,triggeredOn=null,triggerReason=null,previous='';
+ let high=seed?BigInt(seed.highWater):0n;
+ let line=seed?.protectionLine!=null?BigInt(seed.protectionLine):0n;
+ let activatedOn=seed?.activatedOn??null,triggeredOn=seed?.triggeredOn??null,triggerReason=seed?.reason??null,previous='';
+ // Preserve the prior protection line even if the new holding cost changes.
+ // A triggered state stays sticky until a full exit is independently verified.
+ if(activatedOn!==null&&triggeredOn===null)line=max(line,floor);
  for(const r of history.rows){
   const p=scaled(r?.close),atr=scaled(r?.atr14);
   if(!dateOk(r?.date)||r.date<=previous||r.date>expectedTradeDate||
@@ -62,4 +70,46 @@ export function replayTrailing({holding,history,policy,expectedTradeDate,current
  return {status:triggeredOn?'TRIGGERED':activatedOn?'ACTIVE':'INACTIVE',
  highWater:String(high),protectionLine:activatedOn?String(line):null,activatedOn,triggeredOn,
  reason:triggerReason,researchOnly:true,tradeAuthorized:false};
+}
+
+
+// One verified position change only. A later multi-transition ledger adapter
+// must replay the entire chain; caller-supplied state is never accepted.
+export function replayTrailingTransition({prior,current,transition,policy}={}){
+ if(!prior||!current||!transition||!trailingPolicyOk(policy))return blocked('TRANSITION_INPUT_INVALID');
+ const before=replayTrailing({...prior,policy});
+ if(before.status==='BLOCKED')return blocked('TRANSITION_PRIOR_REPLAY_BLOCKED');
+ const a=prior.holding,b=current.holding;
+ if(!a||!b||a.market!==b.market||a.code!==b.code||
+ !int(b.shares,1,9999999)||typeof b.cost!=='string'||!/^[1-9]\d{0,12}$/u.test(b.cost)||BigInt(b.cost)>MAX)
+  return blocked('TRANSITION_HOLDING_MISMATCH');
+ if(transition.verified!==true||transition.singleFillVerified!==true||
+ transition.noInterveningSessionVerified!==true||transition.corporateActionFreeVerified!==true||
+ transition.fillBeforeFirstCloseVerified!==true||transition.costBasisVerified!==true||
+ transition.market!==a.market||transition.code!==a.code||
+ !dateOk(transition.tradeDate)||transition.tradeDate<=prior.expectedTradeDate||
+ transition.tradeDate!==current.history?.epochStart||
+ transition.previousCompletedSession!==prior.expectedTradeDate||
+ transition.nextCompletedSession!==current.history?.epochStart||
+ !int(transition.shares,1,9999999)||!['add','reduce'].includes(transition.kind))
+  return blocked('TRANSITION_EVIDENCE_UNVERIFIED');
+ const fill=scaled(transition.fillPrice);
+ if(fill===null)return blocked('TRANSITION_FILL_INVALID');
+ if(transition.kind==='add'){
+  if(before.status==='TRIGGERED')return blocked('ADD_AFTER_TRAILING_TRIGGER');
+  if(before.protectionLine!==null&&fill<=BigInt(before.protectionLine))
+   return blocked('ADD_AT_OR_BELOW_PROTECTION_LINE');
+  if(b.shares!==a.shares+transition.shares||
+   BigInt(b.cost)*BigInt(b.shares)!==BigInt(a.cost)*BigInt(a.shares)+fill*BigInt(transition.shares))
+   return blocked('TRANSITION_COST_OR_QUANTITY_MISMATCH');
+ }else{
+  // Partial reduction only; full liquidation is a separate lifecycle event.
+  if(b.shares!==a.shares-transition.shares||b.cost!==a.cost)
+   return blocked('TRANSITION_COST_OR_QUANTITY_MISMATCH');
+ }
+ const after=replayEpoch({...current,policy},before);
+ if(after.status==='BLOCKED')return after;
+ return {...after,transitionKind:transition.kind,priorProtectionLine:before.protectionLine,
+  priorHighWater:before.highWater,transitionDate:transition.tradeDate,
+  transitionVerifiedByAdapter:true,estimatedFeeBasis:true};
 }
