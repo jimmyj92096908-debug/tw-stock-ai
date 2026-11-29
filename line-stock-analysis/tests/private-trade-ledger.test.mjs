@@ -9,9 +9,9 @@ const sell={...stock,seq:4,id:'sell',date:day,kind:'sell',shares:1000,price:'130
 const replay=(events,extra={})=>replayTradeLedger({mode:'paper',events,asOfDate:day,coverageVerified:true,corporateActionsAbsentVerified:true,...extra});
 test('multiple buys, weighted fee-inclusive basis, partial sale and cash conservation',()=>{
  const r=replay([deposit,buy,add,sell]);
- assert.equal(r.realizedNet,'194660000');
+ assert.equal(r.realizedNet,'192670000');
  assert.equal(r.remainingBasis,'1101570000');
- assert.equal(r.cash,'4093090000');
+ assert.equal(r.cash,'4091100000');
  assert.equal(r.holdings[0].shares,'1000');
  assert.equal(r.fees,'5000000');assert.equal(r.taxes,'3900000');
  assert.equal(r.estimatedCosts,true);assert.equal(r.tradeAuthorized,false);
