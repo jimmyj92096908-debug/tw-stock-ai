@@ -13,3 +13,5 @@ Branch only; not deployed, no real messages sent. Existing production webhook is
 Official API references: https://developers.line.biz/en/docs/messaging-api/retrying-api-request/ and https://developers.line.biz/en/reference/messaging-api/
 
 - Daily CLI additionally obtains three independent top-3 score rankings using matching stored trading dates and the official active issuer allowlist. These are existing heuristic scores, not model predictions. Excludes 1589 and 1808. CI uses only disposable localhost PostgreSQL and mocked LINE API; production schema and secrets remain untouched.
+
+- Market breadth reports stored stock price changes, not index returns or regime forecasts. Exact Chinese commands use current issuer receipts (14 days); no live predictions. The candidate reader needs separate permission verification for both issuer receipt tables. No grants or deployment applied.

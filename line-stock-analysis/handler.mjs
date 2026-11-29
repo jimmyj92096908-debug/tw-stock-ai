@@ -1,9 +1,10 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { formatResearchModelStatus } from './research-model-status.mjs';
+import { parseMarketCommand, marketReply } from './market-commands.mjs';
 
 // The current stock_master table is a candidate universe, not a verified
 // common-share classification. Keep user-requested exclusions in force.
-export const EXCLUDED_CODES = new Set(['1808']);
+export const EXCLUDED_CODES = new Set(['1808','1589']);
 export const HELP_TEXT = [
   '台股分析查詢',
   '輸入股票代碼或中文全名，例如：6213、聯茂、台積電',
@@ -11,17 +12,20 @@ export const HELP_TEXT = [
   '輸入「清單」看最新可用評分前 10 名；傳送 1～10 或「編號 1」可查詢序號。',
   '輸入「資料狀態」查看資料覆蓋率與最新日期。',
   '輸入「模型狀態」或「研究報告」查看已訓練模型的驗收與唯讀研究報告入口。',
-  '輸入「說明」可查看使用方式。',
+  '輸入「市場趨勢」「今日選股」「短線」「波段」「長線」查詢市場廣度及獨立評分。',
+  '輸入「說明」或「功能選單」可查看使用方式。',
   '目前僅查詢資料庫已有資料；不提供即時報價或交易指令。'
 ].join('\n');
 
 export function parseStockCode(input) {
   if (typeof input !== 'string') return { kind: 'help' };
   const normalized = input.replace(/\u3000/g, ' ').trim();
-  if (/^(說明|幫助|help|\?|使用方式)$/iu.test(normalized)) return { kind: 'help' };
+  if (/^(說明|幫助|help|\?|使用方式|功能選單)$/iu.test(normalized)) return { kind: 'help' };
   if (/^(資料狀態|資料庫狀態|更新狀態|資料更新)$/u.test(normalized)) return { kind: 'status' };
   if (/^(模型狀態|研究報告|研究模型|AI模型)$/iu.test(normalized)) return { kind: 'research' };
   if (/^(清單|排行|排名|觀察清單)$/u.test(normalized)) return { kind: 'list' };
+  const marketCommand = parseMarketCommand(normalized);
+  if (marketCommand) return marketCommand;
   const rank = /^(?:編號\s*|第\s*)?([1-9]|10)(?:\s*名)?$/u.exec(normalized);
   if (rank) return { kind: 'rank', rank: Number(rank[1]) };
   const match = /^(?:(?:分析|查詢|查股票|股票|代碼|編號|查股|查)\s*)?([0-9]{4})$/u.exec(normalized);
@@ -212,7 +216,7 @@ export const RANKING_SQL = [
   'WHERE c.as_of_date=(SELECT MAX(as_of_date) FROM public.daily_composite_scores',
   ' WHERE total_score IS NOT NULL)',
   'AND c.total_score IS NOT NULL',
-  "AND c.stock_id <> '1808'",
+  "AND c.stock_id NOT IN ('1808','1589')",
   "AND c.stock_id ~ '^[1-9][0-9]{3}$'",
   'ORDER BY c.total_score DESC, c.market, c.stock_id',
   'LIMIT 10'
@@ -492,8 +496,9 @@ export async function buildReplyText(text, query, { standaloneChipEnabled = fals
   const parsed = parseStockCode(text);
   if (parsed.kind === 'help') return HELP_TEXT;
   if (parsed.kind === 'research') return formatResearchModelStatus();
+  if (parsed.kind === 'market' || parsed.kind === 'strategy') return marketReply(parsed,query);
   if (parsed.kind === 'invalid') return '無法辨識股票代碼或清單編號。\n' + HELP_TEXT;
-  if (parsed.kind === 'excluded') return '代碼 1808 已依設定排除，不提供分析。';
+  if (parsed.kind === 'excluded') return '代碼 '+parsed.code+' 已依設定排除，不提供分析。';
   if (parsed.kind === 'status') {
     const result = await query(DATA_STATUS_SQL, []);
     return formatDataStatus(Array.isArray(result?.rows) ? result.rows[0] : null);
@@ -518,7 +523,7 @@ export async function buildReplyText(text, query, { standaloneChipEnabled = fals
     code = String(matches[0].stock_id);
     selectedMarket = String(matches[0].market);
     queriedByName = true;
-    if (EXCLUDED_CODES.has(code)) return '代碼 1808 已依設定排除，不提供分析。';
+    if (EXCLUDED_CODES.has(code)) return '代碼 '+code+' 已依設定排除，不提供分析。';
   }
   if (parsed.kind === 'rank' || parsed.kind === 'list') {
     const ranking = await query(RANKING_SQL, []);

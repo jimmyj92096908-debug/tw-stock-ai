@@ -103,6 +103,7 @@ def load_report(database_url: str, *, include_strategy=False) -> dict[str, Any]:
             """, (score_date,))
             top = cur.fetchall()
             strategies = load_strategy_rankings(cur, score_date) if include_strategy else None
+            breadth = load_market_breadth(cur) if include_strategy else None
             cur.execute("""
                 SELECT DISTINCT line_user_id
                 FROM public.line_messages
@@ -116,8 +117,63 @@ def load_report(database_url: str, *, include_strategy=False) -> dict[str, Any]:
         "scores": dict(score_stats), "institutional": dict(institutional),
         "margin": dict(margin), "top": [dict(r) for r in top],
         "recipients": recipients,
-        **({"strategy_rankings": strategies} if include_strategy else {}),
+        **({"strategy_rankings": strategies, "market_breadth": breadth} if include_strategy else {}),
     }
+
+
+MARKET_BREADTH_SQL = """WITH official_receipts AS (
+ SELECT observed_at,snapshot FROM public.official_issuer_weekly_snapshots
+ UNION ALL
+ SELECT observed_at,snapshot FROM public.official_issuer_snapshot_corrections
+), current_receipt AS (
+ SELECT observed_at,snapshot FROM official_receipts
+ WHERE observed_at >= CURRENT_TIMESTAMP - INTERVAL '14 days' AND observed_at <= CURRENT_TIMESTAMP
+ ORDER BY observed_at DESC LIMIT 1
+), official_current_listed AS (
+ SELECT DISTINCT r.market,r.stock_id FROM current_receipt c
+ CROSS JOIN LATERAL jsonb_to_recordset(c.snapshot->'records') AS r(market text,stock_id text)
+ WHERE r.market IN ('twse','tpex') AND r.stock_id ~ '^[1-9][0-9]{3}$'
+ AND r.stock_id NOT IN ('1589','1808')
+), latest AS (
+ SELECT MAX(trade_date) AS day FROM public.daily_prices
+ WHERE close > 0 AND close::text NOT IN ('NaN','Infinity','-Infinity')
+ AND trade_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei')::date
+)
+SELECT a.market,latest.day::text AS trade_date,COUNT(*)::int AS eligible,
+ COUNT(p.stock_id)::int AS priced,
+ COUNT(*) FILTER (WHERE p.price_change>0 AND p.price_change::text NOT IN ('NaN','Infinity','-Infinity'))::int AS up,
+ COUNT(*) FILTER (WHERE p.price_change<0 AND p.price_change::text NOT IN ('NaN','Infinity','-Infinity'))::int AS down,
+ COUNT(*) FILTER (WHERE p.price_change=0)::int AS flat
+ FROM official_current_listed a CROSS JOIN latest
+ LEFT JOIN public.daily_prices p ON p.market=a.market AND p.stock_id=a.stock_id
+ AND p.trade_date=latest.day AND p.close>0 AND p.close::text NOT IN ('NaN','Infinity','-Infinity')
+ GROUP BY a.market,latest.day ORDER BY a.market"""
+
+def load_market_breadth(cur):
+    cur.execute(MARKET_BREADTH_SQL)
+    return [dict(r) for r in cur.fetchall()]
+
+
+def format_market_breadth(rows):
+    if not rows:
+        return ["市場廣度：尚無有效官方名單"]
+    dates = {r["trade_date"] for r in rows}
+    if len(dates) != 1 or None in dates:
+        return ["市場廣度：尚無一致行情日期"]
+    lines = ["市場廣度（非大盤指數）｜" + str(next(iter(dates)))]
+    seen = set()
+    for r in rows:
+        eligible, priced, up, down, flat = (r[k] for k in ("eligible","priced","up","down","flat"))
+        m = r["market"]
+        if (m not in ("twse","tpex") or m in seen or
+            any(type(v) is not int or v < 0 for v in (eligible,priced,up,down,flat)) or
+            priced > eligible or up+down+flat > priced):
+            return ["市場廣度：統計未通過驗證"]
+        seen.add(m)
+        lines.append(f"{'上市' if m=='twse' else '上櫃'}｜行情 {priced}/{eligible}｜漲 {up} 跌 {down} 平 {flat} 未知 {priced-up-down-flat}")
+    if len(seen) != 2:
+        lines.append("部分市場未有有效名單")
+    return lines
 
 
 STRATEGIES = (("short_term_score", "短線"), ("swing_score", "波段"), ("long_term_score", "長線"))
@@ -223,6 +279,8 @@ def format_report(data: dict[str, Any]) -> str:
                 f" 短/波/長 {_fmt_num(row['short_term_score'])}/"
                 f"{_fmt_num(row['swing_score'])}/{_fmt_num(row['long_term_score'])}"
             )
+    if "market_breadth" in data:
+        lines += ["", *format_market_breadth(data["market_breadth"])]
     if "strategy_rankings" in data:
         for field, label in STRATEGIES:
             lines += ["", f"{label}評分觀察前3（資料日：{score_label}）"]

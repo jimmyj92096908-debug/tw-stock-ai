@@ -4,7 +4,7 @@
 // and sends NO LINE replies. Legacy behaviors must be audited before cutover.
 import { parseStockCode } from './handler.mjs';
 
-const STOCK_KINDS = new Set(['stock', 'rank', 'list', 'excluded', 'status', 'help', 'research']);
+const STOCK_KINDS = new Set(['stock', 'rank', 'list', 'excluded', 'status', 'help', 'research', 'market', 'strategy']);
 
 export function planLineEvent(event, { matchedBareName = false } = {}) {
   if (!event || event.type !== 'message' || event.message?.type !== 'text') {

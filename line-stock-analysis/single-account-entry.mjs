@@ -7,6 +7,8 @@ import { createSingleAccountGateway } from './single-account-gateway.mjs';
 import { createDeliveryStore } from './delivery-state.mjs';
 import { ANALYSIS_SQL, RANKING_SQL, DATA_STATUS_SQL, STOCK_NAME_SQL, STANDALONE_CHIP_SQL } from './handler.mjs';
 
+import { MARKET_SQL, STRATEGY_SQL } from './market-commands.mjs';
+
 const { Pool } = pg;
 let readerPool;
 let writerPool;
@@ -92,7 +94,7 @@ function writer() {
 
 export function isApprovedStockReadQuery(sql) {
   return sql===ANALYSIS_SQL || sql===RANKING_SQL || sql===DATA_STATUS_SQL ||
-    sql===STOCK_NAME_SQL || sql===STANDALONE_CHIP_SQL;
+    sql===STOCK_NAME_SQL || sql===STANDALONE_CHIP_SQL || sql===MARKET_SQL || sql===STRATEGY_SQL;
 }
 
 async function queryStock(sql,params) {

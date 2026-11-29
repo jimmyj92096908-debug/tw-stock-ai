@@ -3,6 +3,8 @@ on:
   push:
     branches: [line-private-notification-safety-v1]
     paths:
+      - 'line-stock-analysis/**'
+      - 'tests/test_line_market_breadth.py'
       - 'src/line_push_safety.py'
       - 'src/line_private_outbox.py'
       - 'sql/line_daily_push_outbox.sql'
@@ -15,7 +17,7 @@ permissions:
 jobs:
   offline:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     services:
       postgres:
         image: postgres:16
@@ -33,4 +35,18 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install "psycopg[binary]>=3.2,<4" requests
-      - run: python -m unittest tests.test_line_private_push_safety tests.test_line_private_outbox tests.test_send_line_report tests.test_send_line_report_delivery tests.test_send_line_report_queries -v
+      - run: python -m unittest tests.test_line_private_push_safety tests.test_line_private_outbox tests.test_line_market_breadth tests.test_send_line_report tests.test_send_line_report_delivery tests.test_send_line_report_queries -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install candidate dependencies
+        working-directory: line-stock-analysis
+        run: npm install --no-audit --no-fund
+      - name: Candidate regression tests
+        working-directory: line-stock-analysis
+        env:
+          LINE_MARKET_TEST_URL: postgresql://line_test:line_test@127.0.0.1:5432/line_test
+        run: npm test
+      - name: Build disabled candidate
+        working-directory: line-stock-analysis
+        run: npm run bundle:candidate
