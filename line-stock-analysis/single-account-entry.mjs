@@ -9,6 +9,8 @@ import { ANALYSIS_SQL, RANKING_SQL, DATA_STATUS_SQL, STOCK_NAME_SQL, STANDALONE_
 
 import { MARKET_SQL, STRATEGY_SQL } from './market-commands.mjs';
 
+import { buildReplyMessages } from './private-presentation.mjs';
+
 const { Pool } = pg;
 let readerPool;
 let writerPool;
@@ -113,7 +115,7 @@ async function lookupExactStockName(name) {
 
 const store = createDeliveryStore((sql,params)=>writer().query(sql,params));
 
-async function replyLine(replyToken,text) {
+async function replyLine(replyToken,text,presentation) {
   const token=process.env.LINE_CHANNEL_ACCESS_TOKEN;
   if (!token) throw new Error('LINE transport is unavailable');
   const result = await fetch('https://api.line.me/v2/bot/message/reply',{
@@ -122,7 +124,7 @@ async function replyLine(replyToken,text) {
       'content-type':'application/json',
       authorization:'Bearer '+token
     },
-    body:JSON.stringify({replyToken,messages:[{type:'text',text}]}),
+    body:JSON.stringify({replyToken,messages:buildReplyMessages(text,presentation)}),
     redirect:'manual',
     cache:'no-store',
     signal:AbortSignal.timeout(8000)
@@ -202,7 +204,9 @@ export default {
     const stockHandler=createSingleAccountCandidate({
       query:queryStock,store,sendReply:replyLine,lookupExactStockName,
       channelSecret:secret,enabled,
-      standaloneChipEnabled: process.env.LINE_CHIP_SCORE_DETAILS_ENABLED === 'true'
+      standaloneChipEnabled: process.env.LINE_CHIP_SCORE_DETAILS_ENABLED === 'true',
+      privateUiEnabled: process.env.LINE_PRIVATE_UI_ENABLED === 'true',
+      privateUiOwner: process.env.LINE_REPORT_OWNER_USER_ID || ''
     });
     const gateway=createSingleAccountGateway({
       channelSecret:secret,stockHandler,lookupExactStockName,

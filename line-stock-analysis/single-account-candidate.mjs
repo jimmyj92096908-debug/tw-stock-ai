@@ -3,6 +3,7 @@
 // Legacy follow/non-text functionality remains unknown and is a cutover blocker.
 import { verifyLineSignature, buildReplyText, parseStockCode } from './handler.mjs';
 import { planLineEvent } from './legacy-compatibility.mjs';
+import { isPrivateUiOwner } from './private-presentation.mjs';
 
 const MAX_WEBHOOK_BYTES = 256000;
 const REDELIVERY_MAX_EVENT_AGE_MS = 19 * 60 * 1000;
@@ -42,7 +43,7 @@ function response(text, status) {
 // the SQL migration and least-privilege role are separately approved.
 export function createSingleAccountCandidate({
   query, store, sendReply, lookupExactStockName, channelSecret,
-  enabled = true, standaloneChipEnabled = false, now = Date.now
+  enabled = true, standaloneChipEnabled = false, privateUiEnabled = false, privateUiOwner = '', now = Date.now
 }) {
   return async function fetchHandler(request) {
     const path = new URL(request.url).pathname;
@@ -135,7 +136,11 @@ export function createSingleAccountCandidate({
       }
 
       try {
-        await sendReply(event.replyToken, answer.slice(0, 4900));
+        if (plan.route === 'stock' && isPrivateUiOwner(privateUiEnabled,privateUiOwner,event.source.userId)) {
+          await sendReply(event.replyToken,answer.slice(0,4900),{enhanced:true,menu:parsed.kind==='help'});
+        } else {
+          await sendReply(event.replyToken, answer.slice(0, 4900));
+        }
       } catch {
         // LINE may have accepted a reply even if HTTP acknowledgement was
         // lost. Reusing the same reply token cannot send a second successful

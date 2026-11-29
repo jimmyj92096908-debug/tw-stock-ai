@@ -50,3 +50,12 @@ jobs:
       - name: Build disabled candidate
         working-directory: line-stock-analysis
         run: npm run bundle:candidate
+      - name: Build private rich menu draft (no upload)
+        working-directory: line-stock-analysis
+        run: node render-private-menu.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-rich-menu-draft-NOT-UPLOADED
+          path: line-stock-analysis/private-menu-dist/
+          retention-days: 3
+          if-no-files-found: error
