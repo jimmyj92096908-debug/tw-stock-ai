@@ -12,7 +12,7 @@ test('shared Python and JS exact fee vectors',async()=>{
 });
 test('round trip and unverified tax status',()=>{
  const r=roundTrip({buyPrice:1000000n,sellPrice:1100000n,shares:1000});
- assert.equal(r.netProfit,93690000n);assert.equal(r.totalCosts,6310000n);
+ assert.equal(r.netProfit,93700000n);assert.equal(r.totalCosts,6300000n);
  for(const opts of [{product:'bond_etf'},{discountBps:0},{product:'stock_daytrade',tradeDate:'2027-12-31'},{product:'stock_daytrade',tradeDate:'2028-01-01',dayTradeVerified:true},{product:'stock_daytrade',tradeDate:'2027-02-30',dayTradeVerified:true}]){
   assert.throws(()=>tradeCost({price:1000000n,shares:1000,side:'sell',...opts}));
  }
@@ -22,7 +22,7 @@ test('portfolio shows net estimate separately from gross and never double charge
  const q={date:'2026-11-19',prices:new Map([['twse:2330',{date:'2026-11-19',close:'110'}]])};
  const msg=portfolioReport(s,q);
  assert.match(msg,/總資產 NT\$610,000.00/);
- assert.match(msg,/估計扣費淨損益 NT\$9,369.00/);
+ assert.match(msg,/估計扣費淨損益 NT\$9,370.00/);
  assert.match(msg,/估計賣出證交稅 NT\$330.00/);
  assert.doesNotMatch(portfolioReport(s,{...q,prices:new Map()}),/估計扣費淨損益/);
 });

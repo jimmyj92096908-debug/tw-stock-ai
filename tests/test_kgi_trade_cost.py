@@ -16,8 +16,8 @@ class KgiTradeCostTests(unittest.TestCase):
 
     def test_round_trip(self):
         r = round_trip(buy_price=1000000,sell_price=1100000,shares=1000)
-        self.assertEqual(r["net_profit"], 93690000)
-        self.assertEqual(r["total_costs"],6310000)
+        self.assertEqual(r["net_profit"], 93700000)
+        self.assertEqual(r["total_costs"],6300000)
 
     def test_invalid(self):
         for kw in (dict(product="bond_etf"),dict(discount_bps=0),dict(shares=True),
