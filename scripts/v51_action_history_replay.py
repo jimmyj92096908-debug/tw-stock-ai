@@ -28,7 +28,7 @@ def read(path,limit):
 def decode(raw):
     return json.loads(raw.decode("utf-8-sig"),parse_constant=lambda _: (_ for _ in ()).throw(ValueError("NONFINITE")))
 
-def replay_pair(folder,target,evidence):
+def replay_pair(folder,target,evidence,*,on_verified=None):
     m,k,a,b=target
     stem=f"{m}-{k}-{a.isoformat()[:7]}"
     raw=read(folder/(stem+".response.json"),MAX_BYTES)
@@ -59,9 +59,11 @@ def replay_pair(folder,target,evidence):
                                "quarantined_structural_candidates":len({x[0] for x in provisional})})
         except (ValueError,TypeError,ArithmeticError):
             diagnostic["structure_only_status"]="blocked"
+    if on_verified is not None:
+        on_verified(target,raw,status)
     return found,diagnostic
 
-def replay(root):
+def replay(root,*,on_verified=None):
     root=Path(root)
     if not root.is_dir() or _is_reparse(root):
         raise ValueError("ROOT")
@@ -81,7 +83,7 @@ def replay(root):
     for target,record in zip(targets,evidence):
         if not isinstance(record,dict):
             raise ValueError("EVIDENCE_RECORD")
-        found,diagnostic=replay_pair(folder,target,record)
+        found,diagnostic=replay_pair(folder,target,record,on_verified=on_verified)
         diagnostics.append(diagnostic)
         for identity,cash,shares in found:
             events[identity].add((str(cash) if cash is not None else None,str(shares) if shares is not None else None))
