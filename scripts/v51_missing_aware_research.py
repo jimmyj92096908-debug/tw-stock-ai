@@ -160,7 +160,7 @@ def evaluate(days,calendar,start,end,h):
     return {"status":"MISSING_AWARE_FIT_COMPLETE","scheduled_windows":len(scheduled),
             "signal_dates":[calendar[i] for i in scheduled],"models":out}
 
-def run(root,calendar,key):
+def load_joined(root,calendar,key):
     inv,meta=inventory(root,calendar)
     c=Cohorts(calendar)
     footer=verify(root/NAME,key,calendar,BASELINE,on_row=c.price)
@@ -201,23 +201,27 @@ def run(root,calendar,key):
         days[i]=np.column_stack((z,a[:,21:]))
         for (k,_),v in zip(rows,z):
             sha.update(enc([list(k),v.tolist()])+b"\n")
-    results=[]
-    for year in ("2025","2026"):
-        start=next(i for i,d in enumerate(calendar) if d.startswith(year))
-        end=max(i for i,d in enumerate(calendar) if d.startswith(year))+1
-        for h in HORIZONS:
-            results.append({"year":year,"horizon":h,**evaluate(days,calendar,start,end,h)})
-    return {**meta,"status":"MISSING_AWARE_EXPLORATORY_REPLAY_COMPLETE","joined_counts":dict(joined),
+    return days,{**meta,"joined_counts":dict(joined),
             "complete_join_reproduced":dict(complete),"unmatched_rows":len(inv.rows),
             "small_cohort_rows_excluded":small,"experiment_rows":sum(len(a) for a in days.values()),
             "experiment_dates":len(days),"feature_sha256":sha.hexdigest(),"reference_sha256":EXPECTED_HASH,
-            "results":results,"neutral_missing_rank_not_raw_zero":True,"missing_indicators":6,
+            "neutral_missing_rank_not_raw_zero":True,"missing_indicators":6,
             "same_broader_cohort_for_all_models":True,"not_directly_comparable_to_complete_case_cohort":True,
             "training_labels_exit_strictly_before_test":True,"raw_price_labels_only":True,
             "test_years_previously_examined":True,"survivorship_bias_present":True,
             "true_prospective_holdout":False,"no_policy_selected_for_release":True,
             "complete_window_returns_subject_to_selection_bias":True,
             "cost_scenario_not_actual_execution":True,"original_panel_not_modified":True}
+
+def run(root,calendar,key):
+    days,meta=load_joined(root,calendar,key)
+    results=[]
+    for year in ("2025","2026"):
+        start=next(i for i,d in enumerate(calendar) if d.startswith(year))
+        end=max(i for i,d in enumerate(calendar) if d.startswith(year))+1
+        for h in HORIZONS:
+            results.append({"year":year,"horizon":h,**evaluate(days,calendar,start,end,h)})
+    return {**meta,"status":"MISSING_AWARE_EXPLORATORY_REPLAY_COMPLETE","results":results}
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
