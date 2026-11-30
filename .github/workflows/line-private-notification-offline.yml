@@ -6,6 +6,8 @@ on:
       - 'line-stock-analysis/**'
       - 'tests/test_line_market_breadth.py'
       - 'scripts/twse_archive_backtest_input_audit.py'
+      - 'scripts/v51_history_batch_audit.py'
+      - 'tests/test_v51_history_batch_audit.py'
       - 'tests/test_twse_archive_backtest_input_audit.py'
       - 'src/kgi_trade_cost.py'
       - 'tests/test_kgi_trade_cost.py'
@@ -43,7 +45,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install "psycopg[binary]>=3.2,<4" requests cryptography
-      - run: python -m unittest tests.test_kgi_trade_cost tests.test_kgi_break_even tests.test_line_private_push_safety tests.test_line_private_outbox tests.test_line_market_breadth tests.test_send_line_report tests.test_send_line_report_delivery tests.test_send_line_report_queries tests.test_twse_archive_backtest_input_audit -v
+      - run: python -m unittest tests.test_kgi_trade_cost tests.test_kgi_break_even tests.test_line_private_push_safety tests.test_line_private_outbox tests.test_line_market_breadth tests.test_send_line_report tests.test_send_line_report_delivery tests.test_send_line_report_queries tests.test_twse_archive_backtest_input_audit tests.test_v51_history_batch_audit -v
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
