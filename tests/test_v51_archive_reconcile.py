@@ -29,3 +29,16 @@ class Reconcile(unittest.TestCase):
     def test_missing_archives_block(self):
         with TemporaryDirectory() as root, sqlite3.connect(":memory:") as db:
             self.assertEqual(reconcile(db,root,KEY,set())["status"],"ARCHIVE_COUNT_REVIEW")
+
+    def test_nested_archive_roots_count_and_reconcile(self):
+        with TemporaryDirectory() as root, sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE bars(m TEXT,s TEXT,d TEXT,signature TEXT,conflict INT,PRIMARY KEY(m,s,d))")
+            for folder,code in (("early","2330"),("later","2317")):
+                sub=Path(root)/folder
+                sub.mkdir()
+                encrypt_rows([row(stock_id=code)],sub/"slice.twseenc",start=DAY,end=DAY,hex_key=KEY)
+            r=reconcile(db,root,KEY,{"2330","2317"},expected_archives=2)
+            self.assertEqual(r["counts"]["archives_found"],2)
+            self.assertEqual(r["counts"]["authenticated_archives"],2)
+            self.assertEqual(r["combined_markets"]["twse"]["unique_nonconflicting_candidates"],2)
+            self.assertEqual(r["status"],"ARCHIVE_OVERLAP_DIAGNOSTIC_COMPLETE")

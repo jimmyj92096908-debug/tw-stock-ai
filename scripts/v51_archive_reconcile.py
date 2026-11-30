@@ -3,25 +3,54 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 import re
+import os
+import stat
 
 from scripts.twse_archive_backtest_input_audit import (
     _valid_bar, _scaled_exact, SOURCE, EXCLUDED, load_verified_research_slice
 )
 
+def _is_reparse(path):
+    info=path.lstat()
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info,"st_file_attributes",0) & getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0x400))
+
+def discover_archives(root):
+    """Scan only the supplied archive subtree, without symlinks or junctions."""
+    paths=[]
+    scanned=0
+    def failed(_):
+        raise ValueError("ARCHIVE_SCAN_ERROR")
+    for folder,dirs,names in os.walk(root,followlinks=False,onerror=failed):
+        scanned+=1
+        if scanned>1000 or len(Path(folder).relative_to(root).parts)>8:
+            raise ValueError("ARCHIVE_SCAN_LIMIT")
+        dirs[:]=sorted(d for d in dirs if not _is_reparse(Path(folder)/d))
+        for name in sorted(names):
+            p=Path(folder)/name
+            if p.suffix.lower()==".twseenc" and not _is_reparse(p) and p.is_file():
+                paths.append(p)
+                if len(paths)>64:
+                    raise ValueError("ARCHIVE_SCAN_LIMIT")
+    return sorted(paths)
+
 def reconcile(db, archive_dir, key, issuer_roster, expected_archives=28):
     counts=Counter()
     root=Path(archive_dir)
-    if not root.is_dir() or root.is_symlink():
+    if not root.is_dir() or _is_reparse(root):
         return {"status":"ARCHIVE_DIRECTORY_UNAVAILABLE","approved_training_rows":0}
-    # Owner inventory names this exact directory; no recursive broad search.
-    paths=sorted(root.glob("*.twseenc"))
+    # Exact archive subtree only; preserve the expected-count safety gate.
+    try:
+        paths=discover_archives(root)
+    except (OSError,ValueError):
+        return {"status":"ARCHIVE_DISCOVERY_BLOCKED","approved_training_rows":0}
     counts["archives_found"]=len(paths)
     if len(paths)!=expected_archives or not 1<=expected_archives<=64:
         return {"status":"ARCHIVE_COUNT_REVIEW","counts":dict(counts),"approved_training_rows":0}
     db.execute("CREATE TEMP TABLE archive_bars(m TEXT,s TEXT,d TEXT,signature TEXT,conflict INT DEFAULT 0,PRIMARY KEY(m,s,d)) WITHOUT ROWID")
     for p in paths:
         try:
-            if p.is_symlink() or not p.is_file() or p.stat().st_size>100_000_000:
+            if _is_reparse(p) or not p.is_file() or p.stat().st_size>100_000_000:
                 raise ValueError("File bound")
             rows=load_verified_research_slice(p,hex_key=key,max_rows=50_000)
         except Exception:
