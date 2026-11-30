@@ -68,9 +68,9 @@ def batches():
         (ex_output(i),ex_plan(i),inspect,False) for i in (1,2)]+[
         (gap_output(i),gap_plan(i),inspect_new,False) for i in (1,2,3)]
 
-def collect_expanded(root,events):
+def collect_expanded(root,events,*,on_action_row=None):
     root=Path(root)
-    original,_=collect(root)
+    original,_=collect(root,on_action_row=on_action_row)
     cash={e for e in events if e[3]==CASH_TYPE}
     if not set(original)<=cash:
         raise ValueError("ORIGINAL_CASH_SCOPE")
@@ -99,6 +99,13 @@ def collect_expanded(root,events):
                     token=obj.get("stat")
                     bucket="exact_twse_no_matching_data" if t[0]=="twse" and token=="很抱歉，沒有符合條件的資料!" else "other_unverified"
                     missing_status[bucket]+=1
+                if on_action_row is not None and st in ("parsed_nonempty","parsed_no_candidate"):
+                    admitted={e[0] for e in found}
+                    if admitted:
+                        for row in tables(decode(raw),t[1]):
+                            e=event(row,t[0],t[1])
+                            if e is not None and e[0] in admitted:
+                                on_action_row(e[0],row)
                 observed.extend(cash_rows(raw,t,found))
             replay_pair(folder,target,record,on_verified=receive,inspector=inspector)
             count+=1

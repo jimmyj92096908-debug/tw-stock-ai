@@ -52,7 +52,7 @@ def period(receipt):
 def economics(row):
     return tuple(number(choose(row,aliases)) for aliases in (CASH,PREV,REF,BONUS,RIGHTS))
 
-def collect(root,*,on_period=None):
+def collect(root,*,on_period=None,on_action_row=None):
     root=Path(root)
     if not root.is_dir() or _is_reparse(root):
         raise ValueError("ROOT")
@@ -116,6 +116,7 @@ def collect(root,*,on_period=None):
                 continue
             c["parsed_receipts"]+=1
             staged=[]
+            action_rows=[]
             outside=0
             try:
                 for r in rows:
@@ -127,6 +128,8 @@ def collect(root,*,on_period=None):
                         outside+=1
                         continue
                     e=event(r,m,kind)
+                    if e is not None and on_action_row is not None:
+                        action_rows.append((e[0],r))
                     if e is not None and e[0][3]=="CASH_DIVIDEND_CANDIDATE":
                         staged.append((e[0],economics(r)))
             except (ValueError,TypeError,ArithmeticError):
@@ -136,6 +139,9 @@ def collect(root,*,on_period=None):
                 continue
             if on_period is not None:
                 on_period(m,kind,a,b,"parsed_with_outside_rows" if outside else "parsed_in_period")
+            if on_action_row is not None and not outside and obj.get("stat")==("OK" if m=="twse" else "ok"):
+                for identity,row in action_rows:
+                    on_action_row(identity,row)
             c["four_digit_outside_requested_rows"]+=outside
             c["receipts_with_outside_rows"]+=int(outside>0)
             c["cash_candidate_occurrences_in_requested_period"]+=len(staged)
