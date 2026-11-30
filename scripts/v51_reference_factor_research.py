@@ -9,7 +9,7 @@ import math
 from pathlib import Path
 from scripts.v51_expanded_cash_evidence import frozen_events,collect_expanded,FINAL_HASH
 from scripts.v51_cash_action_evidence import number,PREV,REF
-from scripts.v51_action_receipt_review import choose
+from scripts.v51_action_receipt_review import norm
 from scripts.v51_research_snapshot import verify,NAME,BASELINE,enc
 from scripts.v51_raw_factor_snapshot import vectors,EXPECTED
 from scripts.v51_technical_research import SNAPSHOT_HASH
@@ -17,10 +17,35 @@ from scripts.v51_issuer_depth import load_frozen_calendar,EXPECTED_HASH
 
 # Exact source-labelled reference prices only. Never treat a difference as cash.
 PREVIOUS=PREV+("前收盤價","除權前收盤價")
-REFERENCE=REF+("開始交易基準價",)
+# The opening auction basis is a separate economic field, not a synonym.
+REFERENCE=REF
+OPENING_BASIS=("開始交易基準價","開盤競價基準","開盤競價基準價")
 
-def reference(row):
-    return number(choose(row,PREVIOUS)),number(choose(row,REFERENCE))
+def numeric_alias(row,aliases):
+    values=[number(v) for k,v in row.items() if norm(k) in aliases]
+    if not values:
+        return None,"missing"
+    if any(v is None or v<=0 for v in values):
+        return None,"invalid"
+    if len(set(values))!=1:
+        return None,"conflicting_aliases"
+    return values[0],"unique_numeric_value"
+
+def reference(row,*,diagnostics=None):
+    prev,ps=numeric_alias(row,PREVIOUS)
+    ref,rs=numeric_alias(row,REFERENCE)
+    basis,bs=numeric_alias(row,OPENING_BASIS)
+    if diagnostics is not None:
+        diagnostics["previous_"+ps]+=1
+        diagnostics["reference_"+rs]+=1
+        diagnostics["opening_basis_"+bs]+=1
+        if ref is not None and basis is not None:
+            diagnostics["reference_and_opening_basis_differ" if ref!=basis else
+                        "reference_and_opening_basis_equal"]+=1
+    # No fallback to opening basis and no inference of dividend amounts.
+    # Preserve a missing/conflicting tuple so a duplicate valid receipt
+    # cannot silently override it.
+    return prev,ref
 
 class Scenario:
     def __init__(self,calendar,events,values):
@@ -116,12 +141,13 @@ def run(root,calendar,key):
     events,_=frozen_events(root,calendar)
     values=defaultdict(set)
     shapes=defaultdict(Counter)
+    field_diagnostics=defaultdict(Counter)
     def receive(e,row):
         if e not in events:
             raise ValueError("ROW_OUTSIDE_UNION")
         shapes[(e[0],e[3])][",".join(sorted(row))]+=1
         if e[3]!="CAPITAL_REDUCTION":
-            values[e].add(reference(row))
+            values[e].add(reference(row,diagnostics=field_diagnostics[e[0]]))
     candidates,proof=collect_expanded(root,events,on_action_row=receive)
     if len(candidates)!=6729 or proof["cross_receipt_cash_economics_disagreement"]!=0:
         raise ValueError("PINNED_CASH_BASE")
@@ -138,6 +164,9 @@ def run(root,calendar,key):
         "reference_tuple_identities":len(values),"positive_unique_reference_pairs":sum(
             len(v)==1 and all(x is not None and x>0 for x in next(iter(v))) for v in values.values()),
         "reference_tuple_conflicts":sum(len(v)>1 for v in values.values()),
+        "reference_field_diagnostics":dict(field_diagnostics),
+        "opening_basis_never_substituted_for_reference":True,
+        "ambiguous_numeric_aliases_quarantined":True,
         "candidate_events_without_processed_bar":len(events-acc.seen),
         "transition_diagnostics":acc.transition,"applied_reference_sha256":acc.sha.hexdigest(),
         "paired_raw_vector_sha256":acc.raw_sha.hexdigest(),"reference_scenario_vector_sha256":acc.factor_sha.hexdigest(),
