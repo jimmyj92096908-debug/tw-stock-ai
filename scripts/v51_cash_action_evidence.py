@@ -141,7 +141,7 @@ def collect(root):
           "last_requested_end":max(b for a,b in v).isoformat()} for (m,k),v in sorted(windows.items())],
         "bytes_examined":total}
 
-def reconcile(candidates,calendar,read_prices):
+def reconcile(candidates,calendar,read_prices,*,on_witnesses=None):
     index={d:i for i,d in enumerate(calendar)}
     if calendar!=sorted(set(calendar)):
         raise ValueError("CALENDAR")
@@ -188,6 +188,8 @@ def reconcile(candidates,calendar,read_prices):
         c[bucket]+=1
     if sum(sum(c.values()) for c in counters.values())!=len(candidates):
         raise ValueError("CANDIDATE_CONSERVATION")
+    if on_witnesses is not None:
+        on_witnesses(tuple(tuple(w) for w in witnesses))
     return {"cash_candidate_identities":len(candidates),"markets":counters,
             "strict_cash_witness_sha256":hashlib.sha256(enc(witnesses)).hexdigest(),
             "price_footer":footer,"cash_reference_arithmetic_is_not_entitlement":True,
