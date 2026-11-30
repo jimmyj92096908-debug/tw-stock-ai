@@ -104,3 +104,12 @@ class V51Audit(unittest.TestCase):
             self.assertEqual(r["markets"]["twse"]["selected_issuers_without_valid_candidate"],0)
             self.assertEqual(r["counts"]["batch_roster_entries_without_valid_bar"],1)
             self.assertEqual(r["status"],"V51_DIAGNOSTIC_REVIEW_REQUIRED")
+
+    def test_error_diagnostics_do_not_admit_bad_rows(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root,1,[row(trade_date="2021-11-22"),row(open="None"),row(stock_id="2317")],
+                  selected={"twse":["2330","2317"],"tpex":[]})
+            r=audit(root,1,roster_kind="issuer")
+            self.assertEqual(r["outside_scope_iso_dates"],{"2021-11-22":1})
+            self.assertEqual(r["bad_price_field_shapes"],{"open:missing_marker":1})
+            self.assertEqual(r["markets"]["twse"]["unique_nonconflicting_candidates"],1)

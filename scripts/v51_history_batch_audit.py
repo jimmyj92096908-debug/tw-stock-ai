@@ -131,7 +131,7 @@ def canonical_bar(r,selected,roster_kind='date'):
         raise ValueError("OHLCV_RANGE")
     return m,s,d,",".join(map(str,(*vals,v))),r["source"]
 
-def audit(root, expected=48, progress=False, roster_kind="date"):
+def audit(root, expected=48, progress=False, roster_kind="date", archive_dir=None, archive_key=None):
     if roster_kind not in ("date","issuer"):
         raise ValueError("ROSTER_KIND")
     if not 1<=expected<=48:
@@ -140,6 +140,8 @@ def audit(root, expected=48, progress=False, roster_kind="date"):
     counts=Counter()
     failures=Counter()
     row_errors=Counter()
+    outside_dates=Counter()
+    bad_price_shapes=Counter()
     labels=Counter()
     shapes=Counter()
     common=set(RECIPES)
@@ -188,6 +190,18 @@ def audit(root, expected=48, progress=False, roster_kind="date"):
                                 counts["conflicting_occurrences"]+=1
                                 db.execute("UPDATE bars SET conflict=1 WHERE m=? AND s=? AND d=?",(m,s,d))
                     except (ValueError,InvalidOperation,TypeError) as e:
+                        if str(e)=="DATE_OUTSIDE_FROZEN_SCOPE" and isinstance(r,dict):
+                            value=r.get("trade_date")
+                            if isinstance(value,str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",value):
+                                outside_dates[value]+=1
+                        if str(e)=="PRICE_FORMAT" and isinstance(r,dict):
+                            for field in ("open","high","low","close"):
+                                value=r.get(field)
+                                if not isinstance(value,str) or not re.fullmatch(r"\d{1,12}(?:\.\d{1,12})?",value):
+                                    kind=("missing_marker" if value is None or isinstance(value,str) and value.strip().lower() in ("","none","null","nan","--","---")
+                                          else "scientific_notation" if isinstance(value,str) and re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+",value)
+                                          else date_shape(value))
+                                    bad_price_shapes[field+":"+kind]+=1
                         row_errors[str(e) if str(e) in {"ROW_SCHEMA","ROW_IDENTITY_OR_ROSTER","SOURCE_LABEL","PRICE_FORMAT","PRICE_PRECISION","OHLCV_RANGE","DATE_FORMAT","DATE_INVALID","DATE_OUTSIDE_FROZEN_SCOPE"} else "ROW_VALUE_ERROR"]+=1
                 for m in MARKETS:
                     eligible={x for x in selected[m] if roster_kind=="date" or (not x.startswith("0") and x not in EXCLUDED)}
@@ -208,9 +222,17 @@ def audit(root, expected=48, progress=False, roster_kind="date"):
                 roster_name:len(expected_roster[m]),missing_name:len(expected_roster[m]-{x[0] for x in db.execute("SELECT DISTINCT "+roster_col+" FROM bars WHERE m=? AND conflict=0",(m,))}),
                 "quarantined_conflicting_keys":db.execute("SELECT COUNT(*) FROM bars WHERE m=? AND conflict=1",(m,)).fetchone()[0],
                 "rows_by_year":dict(db.execute("SELECT substr(d,1,4),COUNT(*) FROM bars WHERE m=? AND conflict=0 GROUP BY 1",(m,)))}
+        archive_report=None
+        if archive_dir is not None:
+            if roster_kind!="issuer" or counts["digest_matched_batches"]!=expected or not common or not archive_key:
+                archive_report={"status":"V51_BASELINE_OR_KEY_REQUIRED"}
+            else:
+                from scripts.v51_archive_reconcile import reconcile
+                archive_report=reconcile(db,archive_dir,archive_key,expected_roster["twse"])
         return {"status":"V51_DIAGNOSTIC_COMPLETE" if counts["digest_matched_batches"]==expected and common and not row_errors and not counts["conflicting_occurrences"] and not counts["batch_roster_entries_without_valid_bar"] and all(not x[missing_name] for x in markets.values()) else "V51_DIAGNOSTIC_REVIEW_REQUIRED",
             "expected_batches":expected,"selected_roster_kind":roster_kind,"counts":dict(counts),"batch_errors":dict(failures),"row_errors":dict(row_errors),
             "common_matching_hash_recipes":sorted(map(recipe_name,common)) if counts["digest_matched_batches"] else [],
+            "archive_reconciliation":archive_report,"outside_scope_iso_dates":dict(outside_dates.most_common(30)),"bad_price_field_shapes":dict(bad_price_shapes.most_common(30)),
             "producer_hash_recipe_verified":False,"date_format_shapes":dict(shapes.most_common(30)),"source_labels":dict(labels),"markets":markets,
             "listing_membership_verified":False,"volume_basis_verified":False,"independent_date_verified":False,
             "historical_calendar_coverage_verified":False,"corporate_action_coverage_verified":False,
@@ -223,6 +245,20 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root",type=Path,required=True)
     p.add_argument("--roster-kind",choices=("date","issuer"),required=True)
+    p.add_argument("--archive-dir",type=Path)
+    p.add_argument("--vault",type=Path)
     args=p.parse_args()
-    print("=== V51 BATCH CONTENT AUDIT ===")
-    print(json.dumps(audit(args.root,progress=True,roster_kind=args.roster_kind),indent=2,allow_nan=False))
+    if bool(args.archive_dir)!=bool(args.vault):
+        p.error("--archive-dir and --vault must be supplied together")
+    key=None
+    if args.vault:
+        from scripts.twse_archive_key_vault import load_archive_key_hex
+        try:
+            key=load_archive_key_hex(args.vault)
+        except Exception:
+            raise SystemExit("EXISTING_VAULT_UNLOCK_FAILED") from None
+    try:
+        print("=== V51 BATCH CONTENT AUDIT ===")
+        print(json.dumps(audit(args.root,progress=True,roster_kind=args.roster_kind,archive_dir=args.archive_dir,archive_key=key),indent=2,allow_nan=False))
+    finally:
+        del key
