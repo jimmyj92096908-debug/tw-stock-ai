@@ -120,11 +120,11 @@ class Audit:
                 "cash_scenario_rational_sha256":{str(h):s.hexdigest() for h,s in self.scenario_sha.items()},
                 "feature_sha256":FEATURE_SHA,"research_rows":TOTAL}
 
-def run(root,calendar,key,*,audit_factory=None):
+def run(root,calendar,key,*,audit_factory=None,on_action_row=None):
     events,_=frozen_events(root,calendar)
     if len(events)!=8223 or hashlib.sha256(enc(sorted(events))).hexdigest()!=FINAL_HASH:
         raise ValueError("PINNED_EVENTS")
-    candidates,_=collect_expanded(root,events)
+    candidates,_=collect_expanded(root,events,on_action_row=on_action_row)
     c=Cohorts(calendar)
     witnesses=[]
     def prices(cb):
