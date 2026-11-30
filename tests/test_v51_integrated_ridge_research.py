@@ -40,6 +40,25 @@ class Integrated(unittest.TestCase):
         a[10,0]=0
         self.assertTrue(np.isnan(label(a,0,20)))
         np.testing.assert_array_equal(cross_rank(np.ones((10,2))),np.zeros((10,2)))
+    def test_centered_rank_across_cohort_sizes(self):
+        for n in (1,2,10,100,1000):
+            np.testing.assert_array_equal(cross_rank(np.ones((n,2))),np.zeros((n,2)))
+            z=cross_rank(np.arange(n,dtype=float).reshape(-1,1))
+            np.testing.assert_allclose(z.mean(axis=0),0,atol=1e-14)
+            self.assertTrue(np.all(np.diff(z[:,0])>0))
+            self.assertTrue(np.all(np.abs(z)<1))
+    def test_midrank_ties_and_permutation(self):
+        x=np.array([[1.,3.],[1.,2.],[3.,2.],[4.,1.]])
+        z=cross_rank(x)
+        np.testing.assert_array_equal(z[:,0],[-.5,-.5,.25,.75])
+        np.testing.assert_array_equal(z[:,1],[.75,0,0,-.75])
+        perm=[2,0,3,1]
+        np.testing.assert_array_equal(cross_rank(x[perm]),z[perm])
+    def test_rank_rejects_invalid_inputs(self):
+        for x in (np.empty((0,2)),np.empty((2,0)),np.array([1,2]),
+                  np.array([[np.nan]]),np.array([[np.inf]])):
+            with self.assertRaisesRegex(ValueError,"RANK_INPUT"):
+                cross_rank(x)
     def test_panel_missing_and_future_chip(self):
         dates=[(date(2024,1,1)+timedelta(days=i)).isoformat() for i in range(25)]
         p=Panel(dates)

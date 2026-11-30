@@ -213,8 +213,12 @@ def label(series,i,h):
 
 def cross_rank(x):
     # Same feature-eligible cohort for all variants; never use outcomes to rank factors.
+    if x.ndim!=2 or not x.shape[0] or not x.shape[1] or not np.isfinite(x).all():
+        raise ValueError("RANK_INPUT")
     n=len(x)
-    return np.column_stack([2*ranks(x[:,j])/n-1 for j in range(x.shape[1])])
+    # ranks() returns zero-based midranks. Center at (n-1)/2,
+    # not n/2, so even constant features map to exactly zero.
+    return np.column_stack([(2*ranks(x[:,j])+1-n)/n for j in range(x.shape[1])])
 
 def fit(days,start,h,cols):
     c=21+HORIZONS.index(h)
