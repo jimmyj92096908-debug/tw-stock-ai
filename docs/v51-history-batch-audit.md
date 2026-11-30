@@ -201,3 +201,7 @@ Owner 71c1599: 8/8 tests and CI success. Actual ROC slash preflight; TWSE first 
 
 ## TLS exception diagnostic repair
 Owner eb508458: 9/11 local pass, 2 errors in error() due to absent SSLError.reason on constructed exception; CI also failed. No real retrieval started because test gate stopped execution. Use optional reason/verify_code access, type-check diagnostic values and allow only bounded SSL symbolic reason, no raw exception strings for SSL. Regression covers plain SSL, certificate exceptions with/without optional attributes, HTTP429, string URLError and saved blocked report. System certificate/hostname checks and exclusive resume directory unchanged. New CI/local pending.
+
+
+## First institutional batch continuation
+Owner 026bd2a: 12/12 local and CI pass; first 3 TWSE requests 956/966/1000 rows, fourth 2024-04-30 connection reset. Isolated replay TWSE 935584 arithmetic rows,474010 windows,504 dates; TPEx 688650,467087,810 dates; common504 union810. New continuation verifies both expanded hashes and original baseline before network, binds first three repair receipts and exact counts, requests only remaining 21 TWSE dates in new exclusive directory with 12-second spacing, same verified TLS, stops on error, no automatic retry; replays isolated combined evidence. No model fit, DB/LINE writes or promotion. CI/local pending.

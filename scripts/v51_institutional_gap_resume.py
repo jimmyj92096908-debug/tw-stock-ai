@@ -107,13 +107,15 @@ def prior(root):
         raise ValueError("TP_EXACT_REPAIR_DRIFT")
     return data
 
-def retrieve(root,*,fetcher=fetch,pause=time.sleep):
-    dest=root/RESUME
+def retrieve(root,*,fetcher=fetch,pause=time.sleep,dates=DATES,output=RESUME,interval=4):
+    if (output,tuple(dates),interval) not in ((RESUME,DATES,4),(RESUME+'-02',DATES[3:],12)):
+        raise ValueError('RETRIEVAL_SCOPE')
+    dest=root/output
     dest.mkdir(exist_ok=False)
     entries=[]
-    for i,d in enumerate(DATES):
+    for i,d in enumerate(dates):
         if i:
-            pause(4)
+            pause(interval)
         p=parameters("twse",d,None)
         rec={"market":"twse","date":d,"source":URLS["twse"],"params":p,
              "captured_at_utc":datetime.now(timezone.utc).isoformat(),"research_only":True}
@@ -135,7 +137,7 @@ def retrieve(root,*,fetcher=fetch,pause=time.sleep):
             if c["ARITHMETIC_MATCH"]<500:
                 raise ValueError("REPAIR_IMPLAUSIBLY_SMALL")
             entries.append({**rec,"status":"arithmetic_match","counts":c})
-            print(f"TWSE RESUME {i+1}/24 {d} rows={c['ARITHMETIC_MATCH']}",flush=True)
+            print(f"TWSE RESUME {i+1}/{len(dates)} {d} rows={c['ARITHMETIC_MATCH']}",flush=True)
         except (OSError,ValueError,TypeError,KeyError,ArithmeticError) as e:
             entries.append({**rec,"status":"blocked",**error(e)})
             print(json.dumps({"date":d,**error(e)}),flush=True)
