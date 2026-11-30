@@ -62,18 +62,26 @@ def parse_candidate(r, sid, day, number):
             "source_record_number":number,"source_row":r,
             "historical_publication_time_verified":False,"new_cash_witness_approved":False}
 
+def sid_header_like(row):
+    return any(c.strip() in ("公司代號","公司名稱","現金股利-除息交易日") for c in row)
+
 def review(raw,encoding="cp950"):
     rows=decode_rows(raw,encoding)
     if not rows or tuple(rows[0])!=HEADER:
         raise ValueError("observed 19-column header mismatch")
     target_ids={s for s,d in TARGETS}
     grouped=defaultdict(list); bad=defaultdict(list); inventory=Counter()
+    repeated_header_records=[]
     for i,r in enumerate(rows[1:],2):
         if not r or not any(c.strip() for c in r):
             inventory["empty_records"]+=1
             continue
         if tuple(r)==HEADER:
-            raise ValueError("repeated header")
+            repeated_header_records.append(i)
+            inventory["repeated_header_records"]+=1
+            continue
+        if sid_header_like(r):
+            raise ValueError("changed or malformed repeated header")
         sid=r[0].strip()
         if len(r)!=len(HEADER):
             inventory["malformed_width"]+=1
@@ -124,6 +132,8 @@ def review(raw,encoding="cp950"):
             "source_url_claimed_by_owner":SOURCE,"source_raw_sha256":sha,
             "matches_owner_inspected_sha256":sha==OWNER_SHA,"csv_records":len(rows),
             "source_header":list(HEADER),"inventory":dict(inventory),
+            "header_record_numbers":[1,*repeated_header_records],
+            "non_header_csv_records":len(rows)-1-len(repeated_header_records),
             "priority_roster_size":len(TARGETS),"prior_target_sha256":PIN,
             "candidate_count":len(candidates),"exact_exchange_matches":sum(r["exact_exchange_match"] is True for r in candidates),
             "candidates":candidates,"unresolved":unresolved,

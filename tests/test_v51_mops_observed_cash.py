@@ -51,5 +51,18 @@ class ObservedCash(unittest.TestCase):
     def test_header_drift(self):
         with self.assertRaises(ValueError):
             review(raw(row(),header=HEADER[:-1]))
+        changed=list(HEADER)
+        changed[8]="changed"
         with self.assertRaises(ValueError):
-            review(raw(HEADER,row()))
+            review(raw(changed,row()))
+    def test_identical_repeated_header_keeps_record_numbers(self):
+        x=review(raw(HEADER,row(),HEADER))
+        self.assertEqual(x["header_record_numbers"],[1,2,4])
+        self.assertEqual(x["non_header_csv_records"],1)
+        self.assertEqual(x["candidates"][0]["source_record_number"],3)
+        self.assertEqual(x["inventory"]["repeated_header_records"],2)
+    def test_duplicate_event_across_headers_still_unresolved(self):
+        x=review(raw(row(),HEADER,row()))
+        self.assertEqual(x["candidate_count"],0)
+        r=next(r for r in x["unresolved"] if r["stock_id"]=="3416")
+        self.assertEqual(r["matching_records"],[2,4])
