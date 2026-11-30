@@ -15,7 +15,9 @@ class Reconcile(unittest.TestCase):
             sig="1000000,1050000,980000,1030000,100000"
             for code in ("2330","2317"):
                 db.execute("INSERT INTO bars VALUES(?,?,?,?,0)",("twse",code,DAY.isoformat(),sig))
-            encrypt_rows([row(),row(stock_id="2317",close=Decimal("104")),row(stock_id="2454"),row(stock_id="1101")],
+            fixture=sorted([row(),row(stock_id="2317",close=Decimal("104")),row(stock_id="2454"),row(stock_id="1101")],
+                           key=lambda r:(r["trade_date"],r["stock_id"]))
+            encrypt_rows(fixture,
                 Path(root)/"fixture.twseenc",start=DAY,end=DAY,hex_key=KEY)
             r=reconcile(db,root,KEY,{"2330","2317","2454"},expected_archives=1)
             self.assertEqual(r["counts"]["matching_overlap_keys"],1)
