@@ -46,7 +46,9 @@ def checked(row,dates,previous):
         raise ValueError("SNAPSHOT_NONCANONICAL")
     return k
 
-def verify(path,key,calendar,expected):
+def verify(path,key,calendar,expected,*,on_row=None):
+    """Callback is provisional until the authenticated footer passes; no external effects."""
+
     path=Path(path)
     if not path.is_file() or _is_reparse(path) or path.stat().st_size>MAX_BYTES:
         raise ValueError("SNAPSHOT_FILE")
@@ -87,6 +89,8 @@ def verify(path,key,calendar,expected):
                 if counts[row[0]]>expected[row[0]]:
                     raise ValueError("SNAPSHOT_COUNT")
                 h.update(line)
+                if on_row is not None:
+                    on_row(row)
             n+=1
     raise ValueError("SNAPSHOT_MISSING_FOOTER")
 
