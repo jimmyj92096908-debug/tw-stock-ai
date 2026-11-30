@@ -37,7 +37,7 @@ def load_frozen_calendar(root,supplement):
         raise ValueError("FROZEN_CALENDAR_MISMATCH")
     return result
 
-def summarize_depth(rows,calendar,roster):
+def summarize_depth(rows,calendar,roster,gap_keys=None):
     if not calendar or len(calendar)>3000 or list(calendar)!=sorted(set(calendar)):
         raise ValueError("INVALID_REFERENCE")
     index={d:i for i,d in enumerate(calendar)}
@@ -75,6 +75,12 @@ def summarize_depth(rows,calendar,roster):
         r["observed_rows_on_reference"]+=n
         r["before_first_observed_slots"]+=seq[0]
         r["after_last_observed_slots"]+=len(calendar)-1-seq[-1]
+        if gap_keys is not None:
+            for a,b in zip(seq,seq[1:]):
+                for i in range(a+1,b):
+                    gap_keys.setdefault((market,calendar[i]),set()).add(code)
+            for i in range(seq[-1]+1,len(calendar)):
+                gap_keys.setdefault((market,calendar[i]),set()).add(code)
         r["internal_unobserved_slots"]+=gaps
         r["issuers_with_internal_gaps"]+=int(gaps>0)
         r["issuers_observed_on_last_reference_day"]+=int(seq[-1]==len(calendar)-1)
