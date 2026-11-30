@@ -8,6 +8,8 @@ on:
       - 'scripts/twse_archive_backtest_input_audit.py'
       - 'scripts/v51_history_batch_audit.py'
       - 'scripts/v51_archive_reconcile.py'
+      - 'scripts/v51_issuer_depth.py'
+      - 'tests/test_v51_issuer_depth.py'
       - 'scripts/v51_calendar_reference_audit.py'
       - 'scripts/v51_calendar_supplement.py'
       - 'tests/test_v51_calendar_supplement.py'
@@ -51,7 +53,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install "psycopg[binary]>=3.2,<4" requests cryptography
-      - run: python -m unittest tests.test_kgi_trade_cost tests.test_kgi_break_even tests.test_line_private_push_safety tests.test_line_private_outbox tests.test_line_market_breadth tests.test_send_line_report tests.test_send_line_report_delivery tests.test_send_line_report_queries tests.test_twse_archive_backtest_input_audit tests.test_v51_history_batch_audit tests.test_v51_archive_reconcile tests.test_v51_calendar_reference_audit tests.test_v51_calendar_supplement -v
+      - run: python -m unittest tests.test_kgi_trade_cost tests.test_kgi_break_even tests.test_line_private_push_safety tests.test_line_private_outbox tests.test_line_market_breadth tests.test_send_line_report tests.test_send_line_report_delivery tests.test_send_line_report_queries tests.test_twse_archive_backtest_input_audit tests.test_v51_history_batch_audit tests.test_v51_archive_reconcile tests.test_v51_calendar_reference_audit tests.test_v51_calendar_supplement tests.test_v51_issuer_depth -v
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

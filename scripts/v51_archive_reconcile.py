@@ -34,7 +34,7 @@ def discover_archives(root):
                     raise ValueError("ARCHIVE_SCAN_LIMIT")
     return sorted(paths)
 
-def reconcile(db, archive_dir, key, issuer_roster, expected_archives=28):
+def reconcile(db, archive_dir, key, issuer_roster, expected_archives=28, calendar=None, full_roster=None):
     counts=Counter()
     root=Path(archive_dir)
     if not root.is_dir() or _is_reparse(root):
@@ -111,6 +111,13 @@ def reconcile(db, archive_dir, key, issuer_roster, expected_archives=28):
         markets[market]={"unique_nonconflicting_candidates":row[0],"observed_dates":row[1],"issuer_codes":row[2],"start":row[3],"end":row[4],
             "rows_by_year":dict(db.execute(combined+"SELECT substr(d,1,4),COUNT(*) FROM combined WHERE m=? GROUP BY 1",(market,)))}
     review=any(counts[k] for k in ("archive_errors","invalid_identity","outside_frozen_dates","invalid_ohlcv","archive_internal_conflict_keys","different_ohlcv_overlap_keys","prequarantined_overlap_keys"))
-    return {"status":"ARCHIVE_OVERLAP_REVIEW_REQUIRED" if review else "ARCHIVE_OVERLAP_DIAGNOSTIC_COMPLETE",
+    depth=None
+    if calendar is not None:
+        if review or counts["authenticated_archives"]!=expected_archives or full_roster is None:
+            depth={"status":"ARCHIVE_BASELINE_REVIEW_REQUIRED"}
+        else:
+            from scripts.v51_issuer_depth import summarize_depth
+            depth=summarize_depth(db.execute(combined+"SELECT m,s,d FROM combined ORDER BY m,s,d"),calendar,full_roster)
+    return {"issuer_depth":depth,"status":"ARCHIVE_OVERLAP_REVIEW_REQUIRED" if review else "ARCHIVE_OVERLAP_DIAGNOSTIC_COMPLETE",
         "counts":dict(counts),"combined_markets":markets,"comparison_fields":"OHLCV_ONLY",
         "current_listing_verified":False,"volume_basis_verified":False,"approved_training_rows":0,"model_release":"BLOCKED"}

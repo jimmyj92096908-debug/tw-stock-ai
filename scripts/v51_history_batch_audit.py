@@ -131,7 +131,7 @@ def canonical_bar(r,selected,roster_kind='date'):
         raise ValueError("OHLCV_RANGE")
     return m,s,d,",".join(map(str,(*vals,v))),r["source"]
 
-def audit(root, expected=48, progress=False, roster_kind="date", archive_dir=None, archive_key=None):
+def audit(root, expected=48, progress=False, roster_kind="date", archive_dir=None, archive_key=None, calendar=None):
     if roster_kind not in ("date","issuer"):
         raise ValueError("ROSTER_KIND")
     if not 1<=expected<=48:
@@ -228,7 +228,7 @@ def audit(root, expected=48, progress=False, roster_kind="date", archive_dir=Non
                 archive_report={"status":"V51_BASELINE_OR_KEY_REQUIRED"}
             else:
                 from scripts.v51_archive_reconcile import reconcile
-                archive_report=reconcile(db,archive_dir,archive_key,expected_roster["twse"])
+                archive_report=reconcile(db,archive_dir,archive_key,expected_roster["twse"],calendar=calendar,full_roster=expected_roster)
         return {"status":"V51_DIAGNOSTIC_COMPLETE" if counts["digest_matched_batches"]==expected and common and not row_errors and not counts["conflicting_occurrences"] and not counts["batch_roster_entries_without_valid_bar"] and all(not x[missing_name] for x in markets.values()) else "V51_DIAGNOSTIC_REVIEW_REQUIRED",
             "expected_batches":expected,"selected_roster_kind":roster_kind,"counts":dict(counts),"batch_errors":dict(failures),"row_errors":dict(row_errors),
             "common_matching_hash_recipes":sorted(map(recipe_name,common)) if counts["digest_matched_batches"] else [],
@@ -247,9 +247,16 @@ if __name__=="__main__":
     p.add_argument("--roster-kind",choices=("date","issuer"),required=True)
     p.add_argument("--archive-dir",type=Path)
     p.add_argument("--vault",type=Path)
+    p.add_argument("--calendar-supplement",type=Path)
     args=p.parse_args()
     if bool(args.archive_dir)!=bool(args.vault):
         p.error("--archive-dir and --vault must be supplied together")
+    calendar=None
+    if args.calendar_supplement:
+        if args.roster_kind!="issuer" or not args.archive_dir or not args.vault:
+            p.error("Calendar depth requires issuer roster and authenticated archives")
+        from scripts.v51_issuer_depth import load_frozen_calendar
+        calendar=load_frozen_calendar(args.root,args.calendar_supplement)
     key=None
     if args.vault:
         from scripts.twse_archive_key_vault import load_archive_key_hex
@@ -259,6 +266,6 @@ if __name__=="__main__":
             raise SystemExit("EXISTING_VAULT_UNLOCK_FAILED") from None
     try:
         print("=== V51 BATCH CONTENT AUDIT ===")
-        print(json.dumps(audit(args.root,progress=True,roster_kind=args.roster_kind,archive_dir=args.archive_dir,archive_key=key),indent=2,allow_nan=False))
+        print(json.dumps(audit(args.root,progress=True,roster_kind=args.roster_kind,archive_dir=args.archive_dir,archive_key=key,calendar=calendar),indent=2,allow_nan=False))
     finally:
         del key
