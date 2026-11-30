@@ -48,7 +48,8 @@ def reference(row,*,diagnostics=None):
     return prev,ref
 
 class Scenario:
-    def __init__(self,calendar,events,values):
+    def __init__(self,calendar,events,values,*,on_pair=None):
+        self.on_pair=on_pair
         if not calendar or calendar!=sorted(set(calendar)):
             raise ValueError("CALENDAR")
         self.calendar=calendar
@@ -92,6 +93,8 @@ class Scenario:
             self.stats[m]["latest_paired_vectors"]+=int(raw[2]==self.calendar[-1])
             self.raw_sha.update(enc(raw)+b"\n")
             self.factor_sha.update(enc(adjusted)+b"\n")
+            if self.on_pair is not None:
+                self.on_pair(raw,adjusted)
         self.raw.clear()
         self.adjusted.clear()
         self.scale=Fraction(1)
@@ -137,7 +140,7 @@ class Scenario:
         self.prior_close=Fraction(c,10000)
         self.stats[m]["input_rows"]+=1
 
-def run(root,calendar,key):
+def run(root,calendar,key,*,on_pair=None):
     events,_=frozen_events(root,calendar)
     values=defaultdict(set)
     shapes=defaultdict(Counter)
@@ -151,7 +154,7 @@ def run(root,calendar,key):
     candidates,proof=collect_expanded(root,events,on_action_row=receive)
     if len(candidates)!=6729 or proof["cross_receipt_cash_economics_disagreement"]!=0:
         raise ValueError("PINNED_CASH_BASE")
-    acc=Scenario(calendar,events,values)
+    acc=Scenario(calendar,events,values,on_pair=on_pair)
     footer=verify(root/NAME,key,calendar,BASELINE,on_row=acc.consume)
     if footer["rows_sha256"]!=SNAPSHOT_HASH:
         raise ValueError("PRICE_DIGEST")
