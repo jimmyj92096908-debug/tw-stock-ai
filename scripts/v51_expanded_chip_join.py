@@ -53,7 +53,7 @@ def verify_expanded(r):
             raise ValueError("EXPANDED_HASH_DRIFT")
 
 class Join:
-    def __init__(self,c):
+    def __init__(self,c,*,on_lag1=None):
         self.c=c
         self.chips={}
         self.windows=defaultdict(Counter)
@@ -63,6 +63,7 @@ class Join:
         self.years=defaultdict(Counter)
         self.sha={lag:hashlib.sha256() for lag in (0,1)}
         self.previous=None
+        self.on_lag1=on_lag1
     def window(self,m,s,d,sums):
         a=self.windows[m]
         a["window_rows"]+=1
@@ -106,8 +107,11 @@ class Join:
             self.years[m,lag,d[:4]]["joined_rows"]+=1
             x=np.concatenate((z,v[j]))
             update_hash(self.sha[lag],[m,s,d,self.c.calendar[j],x.tolist()])
-            for h in HORIZONS:
-                if np.isfinite(label(self.c.bars[m,s],i,h)):
+            y=tuple(label(self.c.bars[m,s],i,h) for h in HORIZONS)
+            if lag==1 and self.on_lag1 is not None:
+                self.on_lag1(m,s,d,self.c.calendar[j],x.copy(),y)
+            for h,value in zip(HORIZONS,y):
+                if np.isfinite(value):
                     a["complete_raw_label_"+str(h)]+=1
                 else:
                     a["missing_raw_label_"+str(h)]+=1
@@ -129,12 +133,12 @@ class Join:
              "either_market_dates":len(self.dates["twse",lag]|self.dates["tpex",lag]),
              "keyed_feature_sha256":self.sha[lag].hexdigest()} for lag in (0,1)]}
 
-def run(root,calendar,key):
+def run(root,calendar,key,*,on_lag1=None):
     c=Cohorts(calendar)
     footer=verify(root/NAME,key,calendar,BASELINE,on_row=c.price)
     if footer["rows_sha256"]!=SNAPSHOT_HASH:
         raise ValueError("PINNED_PRICE")
-    j=Join(c)
+    j=Join(c,on_lag1=on_lag1)
     proof=merge(root,calendar,repairs(root),on_window=j.window)
     verify_expanded(proof)
     for m,p in PINS.items():
