@@ -87,13 +87,17 @@ def baseline(root,targets):
             raise ValueError("TARGET_ALREADY_REQUESTED_IN_BASELINE")
     return set(identities)
 
-def pilot(root,*,fetcher=fetch,pause=time.sleep,baseline_reader=baseline):
+def pilot(root,*,fetcher=fetch,pause=time.sleep,baseline_reader=baseline,targets=None,output=OUTPUT):
     root=Path(root)
     if not root.is_dir() or _is_reparse(root):
         raise ValueError("ROOT")
-    targets=plan()
+    targets=plan() if targets is None else list(targets)
+    if not 0<len(targets)<=24 or len(set(targets))!=len(targets):
+        raise ValueError("TARGET_LIMIT")
+    if output not in (OUTPUT,"v51-action-history-summer-2023-2026-01"):
+        raise ValueError("OUTPUT_SCOPE")
     old=baseline_reader(root,targets)
-    dest=root/OUTPUT
+    dest=root/output
     dest.mkdir(exist_ok=False)
     count=Counter()
     events=defaultdict(set)
