@@ -72,3 +72,35 @@ class V51Audit(unittest.TestCase):
             self.assertEqual(r["batch_errors"]["DATE_FORMAT"],1)
             self.assertEqual(r["date_format_shapes"]["row:####-##-##"],1)
             self.assertNotIn("unknown_private_label",str(r))
+
+    def test_issuer_roster_and_many_dates(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root,1,[row(),row(trade_date="2025-01-06"),row(stock_id="1589")],selected={"twse":["2330","1589"],"tpex":[]})
+            r=audit(root,1,roster_kind="issuer")
+            self.assertEqual(r["status"],"V51_DIAGNOSTIC_COMPLETE")
+            self.assertEqual(r["counts"]["digest_matched_batches"],1)
+            self.assertEqual(r["markets"]["twse"]["observed_dates"],2)
+            self.assertEqual(r["markets"]["twse"]["selected_issuers"],1)
+            self.assertEqual(r["counts"]["excluded_roster_occurrences"],1)
+            self.assertEqual(r["counts"]["excluded_rows"],1)
+    def test_issuer_market_and_membership_mismatch(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root,1,[row(stock_id="2317"),row(market="tpex")],selected={"twse":["2330"],"tpex":[]})
+            r=audit(root,1,roster_kind="issuer")
+            self.assertEqual(r["row_errors"]["ROW_IDENTITY_OR_ROSTER"],2)
+            self.assertEqual(r["markets"]["twse"]["selected_issuers_without_valid_candidate"],1)
+            self.assertEqual(r["status"],"V51_DIAGNOSTIC_REVIEW_REQUIRED")
+    def test_issuer_roster_duplicate_and_wrong_kind(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root,1,[row()],selected={"twse":["2330","2330"],"tpex":[]})
+            self.assertEqual(audit(root,1,roster_kind="issuer")["batch_errors"]["DUPLICATE_ROSTER_ISSUER"],1)
+            write(root,1,[row()],selected={"twse":[D],"tpex":[]})
+            self.assertEqual(audit(root,1,roster_kind="issuer")["batch_errors"]["ISSUER_ROSTER_FORMAT"],1)
+    def test_missing_batch_issuer_not_hidden_by_other_batch(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root,1,[row()],selected={"twse":["2330","2317"],"tpex":[]})
+            write(root,2,[row(stock_id="2317")],selected={"twse":["2317"],"tpex":[]})
+            r=audit(root,2,roster_kind="issuer")
+            self.assertEqual(r["markets"]["twse"]["selected_issuers_without_valid_candidate"],0)
+            self.assertEqual(r["counts"]["batch_roster_entries_without_valid_bar"],1)
+            self.assertEqual(r["status"],"V51_DIAGNOSTIC_REVIEW_REQUIRED")

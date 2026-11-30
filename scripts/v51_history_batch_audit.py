@@ -60,7 +60,7 @@ def day(s):
             return parsed.isoformat()
     raise ValueError("DATE_FORMAT")
 
-def load_batch(p, n, shapes=None):
+def load_batch(p, n, shapes=None, roster_kind='date'):
     if p.is_symlink() or not p.is_file() or p.stat().st_size>MAX_BYTES:
         raise ValueError("FILE_LIMIT")
     with gzip.open(p,"rb") as f:
@@ -91,17 +91,26 @@ def load_batch(p, n, shapes=None):
     for market,days in roster.items():
         if not isinstance(days,list) or len(days)>1000:
             raise ValueError("ROSTER_LIMIT")
-        selected[market]=set(map(day,days))
-        if len(selected[market])!=len(days):
-            raise ValueError("DUPLICATE_ROSTER_DATE")
+        if roster_kind=="issuer":
+            if any(not isinstance(code,str) or not re.fullmatch(r"[0-9]{4}",code) for code in days):
+                raise ValueError("ISSUER_ROSTER_FORMAT")
+            selected[market]=set(days)
+            if len(selected[market])!=len(days):
+                raise ValueError("DUPLICATE_ROSTER_ISSUER")
+        elif roster_kind=="date":
+            selected[market]=set(map(day,days))
+            if len(selected[market])!=len(days):
+                raise ValueError("DUPLICATE_ROSTER_DATE")
+        else:
+            raise ValueError("ROSTER_KIND")
     return obj,selected
 
-def canonical_bar(r,selected):
+def canonical_bar(r,selected,roster_kind='date'):
     if not isinstance(r,dict) or set(r)!=FIELDS:
         raise ValueError("ROW_SCHEMA")
     m,s,d=r["market"],r["stock_id"],day(r["trade_date"])
-    if (m not in MARKETS or not isinstance(s,str) or not re.fullmatch(r"\d{4}",s)
-        or d not in selected[m]):
+    if (m not in MARKETS or not isinstance(s,str) or not re.fullmatch(r"[0-9]{4}",s)
+        or (s if roster_kind=="issuer" else d) not in selected[m]):
         raise ValueError("ROW_IDENTITY_OR_ROSTER")
     if s.startswith("0") or s in EXCLUDED:
         return None
@@ -122,7 +131,9 @@ def canonical_bar(r,selected):
         raise ValueError("OHLCV_RANGE")
     return m,s,d,",".join(map(str,(*vals,v))),r["source"]
 
-def audit(root, expected=48, progress=False):
+def audit(root, expected=48, progress=False, roster_kind="date"):
+    if roster_kind not in ("date","issuer"):
+        raise ValueError("ROSTER_KIND")
     if not 1<=expected<=48:
         raise ValueError("EXPECTED_BATCH_LIMIT")
     root=Path(root)
@@ -132,15 +143,14 @@ def audit(root, expected=48, progress=False):
     labels=Counter()
     shapes=Counter()
     common=set(RECIPES)
-    expected_dates=defaultdict(set)
-    observed=defaultdict(set)
+    expected_roster=defaultdict(set)
     db=sqlite3.connect(":memory:")
     db.execute("CREATE TABLE bars(m TEXT,s TEXT,d TEXT,signature TEXT,conflict INT DEFAULT 0,PRIMARY KEY(m,s,d)) WITHOUT ROWID")
     try:
         for n in range(1,expected+1):
             p=root/f"v51-history-batch-{n}.raw.json.gz"
             try:
-                obj,selected=load_batch(p,n,shapes)
+                obj,selected=load_batch(p,n,shapes,roster_kind)
                 counts["readable_batches"]+=1
                 rows=obj["rows"]
                 counts["rows_in_readable_batches"]+=len(rows)
@@ -152,17 +162,22 @@ def audit(root, expected=48, progress=False):
                     raise ValueError("NO_DIAGNOSTIC_HASH_MATCH")
                 common &= matches
                 counts["digest_matched_batches"]+=1
+                local_observed=defaultdict(set)
                 for m in MARKETS:
-                    expected_dates[m].update(selected[m])
+                    eligible={x for x in selected[m] if roster_kind=="date" or (not x.startswith("0") and x not in EXCLUDED)}
+                    counts["selected_roster_occurrences"]+=len(selected[m])
+                    counts["excluded_roster_occurrences"]+=len(selected[m])-len(eligible)
+                    counts["overlapping_selected_roster_occurrences"]+=len(expected_roster[m]&eligible)
+                    expected_roster[m].update(eligible)
                 for r in rows:
                     try:
-                        bar=canonical_bar(r,selected)
+                        bar=canonical_bar(r,selected,roster_kind)
                         if bar is None:
                             counts["excluded_rows"]+=1
                             continue
                         m,s,d,signature,source=bar
                         labels[m+":"+source]+=1
-                        observed[m].add(d)
+                        local_observed[m].add(s if roster_kind=='issuer' else d)
                         counts["valid_candidate_occurrences"]+=1
                         old=db.execute("SELECT signature FROM bars WHERE m=? AND s=? AND d=?",(m,s,d)).fetchone()
                         if old is None:
@@ -174,21 +189,27 @@ def audit(root, expected=48, progress=False):
                                 db.execute("UPDATE bars SET conflict=1 WHERE m=? AND s=? AND d=?",(m,s,d))
                     except (ValueError,InvalidOperation,TypeError) as e:
                         row_errors[str(e) if str(e) in {"ROW_SCHEMA","ROW_IDENTITY_OR_ROSTER","SOURCE_LABEL","PRICE_FORMAT","PRICE_PRECISION","OHLCV_RANGE","DATE_FORMAT","DATE_INVALID","DATE_OUTSIDE_FROZEN_SCOPE"} else "ROW_VALUE_ERROR"]+=1
+                for m in MARKETS:
+                    eligible={x for x in selected[m] if roster_kind=="date" or (not x.startswith("0") and x not in EXCLUDED)}
+                    counts["batch_roster_entries_without_valid_bar"]+=len(eligible-local_observed[m])
                 db.commit()
             except (ValueError,OSError,EOFError,TypeError,KeyError) as e:
                 counts["blocked_batches"]+=1
-                failures[str(e) if str(e) in {"FILE_LIMIT","DECOMPRESS_LIMIT","BATCH_SCHEMA","ROSTER_SCHEMA","ROSTER_LIMIT","DUPLICATE_ROSTER_DATE","DATE_FORMAT","DATE_INVALID","DATE_OUTSIDE_FROZEN_SCOPE","NO_DIAGNOSTIC_HASH_MATCH"} else type(e).__name__]+=1
+                failures[str(e) if str(e) in {"FILE_LIMIT","DECOMPRESS_LIMIT","BATCH_SCHEMA","ROSTER_SCHEMA","ROSTER_LIMIT","DUPLICATE_ROSTER_DATE","DUPLICATE_ROSTER_ISSUER","ISSUER_ROSTER_FORMAT","ROSTER_KIND","DATE_FORMAT","DATE_INVALID","DATE_OUTSIDE_FROZEN_SCOPE","NO_DIAGNOSTIC_HASH_MATCH"} else type(e).__name__]+=1
             if progress:
                 print(f"V51 AUDIT {n}/{expected} matched={counts['digest_matched_batches']} candidates={counts['valid_candidate_occurrences']}",flush=True)
         markets={}
+        roster_col="s" if roster_kind=="issuer" else "d"
+        roster_name="selected_issuers" if roster_kind=="issuer" else "selected_dates"
+        missing_name=roster_name+"_without_valid_candidate"
         for m in MARKETS:
             totals=db.execute("SELECT COUNT(*),COUNT(DISTINCT d),COUNT(DISTINCT s),MIN(d),MAX(d) FROM bars WHERE m=? AND conflict=0",(m,)).fetchone()
             markets[m]={"unique_nonconflicting_candidates":totals[0],"observed_dates":totals[1],"issuer_codes":totals[2],"start":totals[3],"end":totals[4],
-                "selected_dates":len(expected_dates[m]),"selected_dates_without_valid_candidate":len(expected_dates[m]-{x[0] for x in db.execute("SELECT DISTINCT d FROM bars WHERE m=? AND conflict=0",(m,))}),
+                roster_name:len(expected_roster[m]),missing_name:len(expected_roster[m]-{x[0] for x in db.execute("SELECT DISTINCT "+roster_col+" FROM bars WHERE m=? AND conflict=0",(m,))}),
                 "quarantined_conflicting_keys":db.execute("SELECT COUNT(*) FROM bars WHERE m=? AND conflict=1",(m,)).fetchone()[0],
                 "rows_by_year":dict(db.execute("SELECT substr(d,1,4),COUNT(*) FROM bars WHERE m=? AND conflict=0 GROUP BY 1",(m,)))}
-        return {"status":"V51_DIAGNOSTIC_COMPLETE" if counts["digest_matched_batches"]==expected and common and not row_errors and not counts["conflicting_occurrences"] and all(not x["selected_dates_without_valid_candidate"] for x in markets.values()) else "V51_DIAGNOSTIC_REVIEW_REQUIRED",
-            "expected_batches":expected,"counts":dict(counts),"batch_errors":dict(failures),"row_errors":dict(row_errors),
+        return {"status":"V51_DIAGNOSTIC_COMPLETE" if counts["digest_matched_batches"]==expected and common and not row_errors and not counts["conflicting_occurrences"] and not counts["batch_roster_entries_without_valid_bar"] and all(not x[missing_name] for x in markets.values()) else "V51_DIAGNOSTIC_REVIEW_REQUIRED",
+            "expected_batches":expected,"selected_roster_kind":roster_kind,"counts":dict(counts),"batch_errors":dict(failures),"row_errors":dict(row_errors),
             "common_matching_hash_recipes":sorted(map(recipe_name,common)) if counts["digest_matched_batches"] else [],
             "producer_hash_recipe_verified":False,"date_format_shapes":dict(shapes.most_common(30)),"source_labels":dict(labels),"markets":markets,
             "listing_membership_verified":False,"volume_basis_verified":False,"independent_date_verified":False,
@@ -201,6 +222,7 @@ def audit(root, expected=48, progress=False):
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root",type=Path,required=True)
+    p.add_argument("--roster-kind",choices=("date","issuer"),required=True)
     args=p.parse_args()
     print("=== V51 BATCH CONTENT AUDIT ===")
-    print(json.dumps(audit(args.root,progress=True),indent=2,allow_nan=False))
+    print(json.dumps(audit(args.root,progress=True,roster_kind=args.roster_kind),indent=2,allow_nan=False))
