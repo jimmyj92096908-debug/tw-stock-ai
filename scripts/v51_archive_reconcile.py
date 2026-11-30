@@ -126,6 +126,8 @@ def reconcile(db, archive_dir, key, issuer_roster, expected_archives=28, calenda
                     raise ValueError("GAP_KEY_CONSERVATION")
                 from scripts.v51_gap_cache_triage import classify
                 gap_triage=classify(gap_keys,gap_cache_root)
+                from scripts.v51_monthly_gap_review import review as monthly_review
+                gap_triage['monthly_cache_review']=monthly_review(gap_keys,gap_cache_root)
     return {"issuer_depth":depth,"gap_cache_triage":gap_triage,"status":"ARCHIVE_OVERLAP_REVIEW_REQUIRED" if review else "ARCHIVE_OVERLAP_DIAGNOSTIC_COMPLETE",
         "counts":dict(counts),"combined_markets":markets,"comparison_fields":"OHLCV_ONLY",
         "current_listing_verified":False,"volume_basis_verified":False,"approved_training_rows":0,"model_release":"BLOCKED"}
