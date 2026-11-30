@@ -108,11 +108,13 @@ def prior(root):
     return data
 
 def retrieve(root,*,fetcher=fetch,pause=time.sleep,dates=DATES,output=RESUME,interval=4):
-    if (output,tuple(dates),interval) not in ((RESUME,DATES,4),(RESUME+'-02',DATES[3:],12)):
+    isolated=(output,tuple(dates),interval)==(RESUME+'-03',DATES[4:],20)
+    if not isolated and (output,tuple(dates),interval) not in ((RESUME,DATES,4),(RESUME+'-02',DATES[3:],12)):
         raise ValueError('RETRIEVAL_SCOPE')
     dest=root/output
     dest.mkdir(exist_ok=False)
     entries=[]
+    transient_failures=0
     for i,d in enumerate(dates):
         if i:
             pause(interval)
@@ -139,8 +141,15 @@ def retrieve(root,*,fetcher=fetch,pause=time.sleep,dates=DATES,output=RESUME,int
             entries.append({**rec,"status":"arithmetic_match","counts":c})
             print(f"TWSE RESUME {i+1}/{len(dates)} {d} rows={c['ARITHMETIC_MATCH']}",flush=True)
         except (OSError,ValueError,TypeError,KeyError,ArithmeticError) as e:
-            entries.append({**rec,"status":"blocked",**error(e)})
-            print(json.dumps({"date":d,**error(e)}),flush=True)
+            diagnostic=error(e)
+            entries.append({**rec,"status":"blocked",**diagnostic})
+            print(json.dumps({"date":d,**diagnostic}),flush=True)
+            # Only a single isolated transport failure may be skipped.
+            # Never continue on TLS verification, HTTP status, or data errors.
+            if isolated and diagnostic["reason_type"] in ("TimeoutError","ConnectionResetError") and "response_sha256" not in rec:
+                transient_failures+=1
+                if transient_failures<2:
+                    continue
             break
     report={"http_request_attempts":len(entries),"entries":entries,"tls_verification_required":True,
             "tpex_http_requests":0,"research_only":True}
