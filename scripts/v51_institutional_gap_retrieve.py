@@ -25,6 +25,18 @@ URLS={"twse":"https://www.twse.com.tw/rwd/zh/fund/T86",
       "tpex":"https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade"}
 MAX_BYTES=4_000_000
 
+DATE_FORMATS=("iso","slash","compact","roc_iso","roc_slash","roc_compact")
+
+def format_date(d,fmt):
+    if fmt not in DATE_FORMATS or iso(d)!=d:
+        raise ValueError("TPEX_TEMPLATE_DATE_FORMAT")
+    y,mo,day=d.split("-")
+    if fmt.startswith("roc_"):
+        y=f"{int(y)-1911:03d}"
+        fmt=fmt[4:]
+    sep={"iso":"-","slash":"/","compact":""}[fmt]
+    return sep.join((y,mo,day))
+
 def tpex_template(root):
     # Use three known prior raw-envelope dates; all nondate parameters must agree.
     samples=("2022-12-02","2025-01-02","2026-11-19")
@@ -41,14 +53,10 @@ def tpex_template(root):
         v=params.pop("date")
         if iso(v)!=d:
             raise ValueError("TPEX_TEMPLATE_DATE")
-        if v==d:
-            fmt="iso"
-        elif v==d.replace("-","/"):
-            fmt="slash"
-        elif v==d.replace("-",""):
-            fmt="compact"
-        else:
+        formats=[fmt for fmt in DATE_FORMATS if format_date(d,fmt)==v]
+        if len(formats)!=1:
             raise ValueError("TPEX_TEMPLATE_DATE_FORMAT")
+        fmt=formats[0]
         templates.append((params,fmt))
     if any(t!=templates[0] for t in templates[1:]):
         raise ValueError("TPEX_TEMPLATE_DRIFT")
@@ -58,7 +66,7 @@ def parameters(m,d,template):
     if m=="twse":
         return {"date":d.replace("-",""),"selectType":"ALL","response":"json"}
     p,fmt=template
-    return {**p,"date":d if fmt=="iso" else d.replace("-","/") if fmt=="slash" else d.replace("-","")}
+    return {**p,"date":format_date(d,fmt)}
 
 def fetch(m,params):
     with requests.get(URLS[m],params=params,headers={"Accept":"application/json",
@@ -88,6 +96,7 @@ def pilot(root,calendar,*,fetcher=fetch,pause=time.sleep,preflight=priority,temp
     if tuple(r["selected_dates"])!=DATES or r["batch_date_sha256"]!=BATCH_SHA:
         raise ValueError("PINNED_BATCH_DRIFT")
     template=template_reader(root)
+    print(f"PREFLIGHT PASS: TPEx date format={template[1]}; network requests not yet started",flush=True)
     if _is_reparse(root):
         raise ValueError("ROOT_REPARSE")
     dest=root/OUTPUT

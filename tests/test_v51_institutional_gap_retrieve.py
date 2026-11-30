@@ -2,7 +2,7 @@ import json
 import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path
-from scripts.v51_institutional_gap_retrieve import pilot,parameters,inspect,DATES,BATCH_SHA,OUTPUT
+from scripts.v51_institutional_gap_retrieve import pilot,parameters,inspect,DATES,BATCH_SHA,OUTPUT,tpex_template,format_date,DATE_FORMATS,URLS
 from scripts.v51_institutional_daily_windows import TPEX_FIELDS,TWSE_FIELDS
 
 def body(m,d):
@@ -13,6 +13,33 @@ def body(m,d):
              "data":[["8937","name",100,80,20,4,1,3,104,81,23,10,2,8,8,5,3,4,2,2,12,7,5,33]]},{}]}).encode()
 
 class Retrieve(unittest.TestCase):
+    def test_all_date_formats_roundtrip(self):
+        from scripts.v51_institutional_cache_replay import iso
+        d="2024-02-29"
+        expected=("2024-02-29","2024/02/29","20240229","113-02-29","113/02/29","1130229")
+        for fmt,value in zip(DATE_FORMATS,expected):
+            self.assertEqual(format_date(d,fmt),value)
+            self.assertEqual(iso(value),d)
+            self.assertEqual(parameters("tpex",d,({"type":"Daily"},fmt))["date"],value)
+        with self.assertRaises(ValueError):
+            format_date(d,"unknown")
+    def test_real_template_reader_roc_formats_and_drift(self):
+        from urllib.parse import urlencode
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            folder=root/"v3-tpex-institutional-official-cache"
+            folder.mkdir()
+            ds=("2022-12-02","2025-01-02","2026-11-19")
+            for fmt in DATE_FORMATS:
+                for d in ds:
+                    url=URLS["tpex"]+"?"+urlencode({"date":format_date(d,fmt),"type":"Daily"})
+                    (folder/(d+".json")).write_text(json.dumps({"url":url}),encoding="utf-8")
+                self.assertEqual(tpex_template(root),({"type":"Daily"},fmt))
+            d=ds[-1]
+            (folder/(d+".json")).write_text(json.dumps({"url":URLS["tpex"]+"?date=2026-11-19&type=Daily"}),encoding="utf-8")
+            with self.assertRaisesRegex(ValueError,"TPEX_TEMPLATE_DRIFT"):
+                tpex_template(root)
+
     def test_parameters_and_date(self):
         self.assertEqual(parameters("twse",DATES[0],None)["date"],"20230630")
         self.assertEqual(parameters("tpex",DATES[0],({"type":"Daily"},"slash"))["date"],"2023/06/30")

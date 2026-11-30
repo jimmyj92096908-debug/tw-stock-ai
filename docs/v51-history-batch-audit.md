@@ -189,3 +189,7 @@ Owner e37d8c2: 15/15 tests and CI success. 552921 joined rows,444 dates, SHA 060
 
 ## Institutional gap retrieval pilot
 Owner fd837f3: 3/3 tests and CI success; pinned 24 dates SHA 1462802371eb2f9177c3df05666aa3210f6d25770ebcf9c5d2bb03913bac4c28; calendar 444->810 upper bound (+366). New explicit owner --retrieve-pilot: reverify pinned baseline and batch, fixed official endpoints, derive TPEx request parameters from three saved envelope URLs with identical nondate parameters; fail closed if unsupported format. At most 48 calls, four-second spacing, no retries/redirects, 4MB per response, stop affected market on failure. Save raw/receipt pairs and report only in new isolated directory, no overwrite. Strict arithmetic and date/shape, no official roster or PIT proof. No merge/recompute/fit/DB/LINE. CI mocked network only, owner retrieval pending.
+
+
+## Institutional pilot date-format repair
+Owner 90ddd71: 6/6 local mocked tests and CI success; actual preflight failed TPEX_TEMPLATE_DATE_FORMAT after iso(v)==d, before output creation or HTTP. Likely ROC date notation; exact format not present in uploaded log. Support six exact Gregorian/ROC formats, require roundtrip and identical sample format/nondate parameters, reject unknown rather than fall back silently. Added real template-reader fixture tests covering all six and mixed-format drift, leap-day conversion, explicit preflight message before network. Existing 48 request limit, isolated output and no overwrite preserved. Owner rerun and new CI pending.
