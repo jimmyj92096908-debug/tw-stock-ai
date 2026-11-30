@@ -64,7 +64,8 @@ def read(root,relative):
                     "payload_sha256":obj["payload_sha256"],"source_panel_sha256":payload.get("source_panel_sha256")}
 
 class Overlay:
-    def __init__(self):
+    def __init__(self,*,allowed=None):
+        self.allowed=ALLOWED if allowed is None else frozenset(allowed)
         self.rows=defaultdict(list)
         self.counts=Counter()
         self.sources=defaultdict(Counter)
@@ -80,7 +81,7 @@ class Overlay:
             for r in rows:
                 if not isinstance(r,dict) or not REQUIRED.issubset(r):
                     continue
-                if r["factor"] not in ALLOWED:
+                if r["factor"] not in self.allowed:
                     self.sources[source]["unsupported_factor"]+=1
                     continue
                 try:
@@ -114,7 +115,7 @@ class Overlay:
                     c["existing_numeric_not_overwritten"]+=1
                 elif r["target_row_sha256"]!=h:
                     c["target_hash_mismatch"]+=1
-                elif j in (2,5) and ("financial_quarter" not in r or r["financial_quarter"]!=prov["financial_quarter"]):
+                elif j in (1,2,5) and ("financial_quarter" not in r or r["financial_quarter"]!=prov["financial_quarter"]):
                     c["quarter_mismatch"]+=1
                 elif j==4 and ("revenue_month" not in r or r["revenue_month"]!=prov["revenue_month"]):
                     c["month_mismatch"]+=1

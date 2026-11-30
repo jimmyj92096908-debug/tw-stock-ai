@@ -160,7 +160,7 @@ def evaluate(days,calendar,start,end,h):
     return {"status":"MISSING_AWARE_FIT_COMPLETE","scheduled_windows":len(scheduled),
             "signal_dates":[calendar[i] for i in scheduled],"models":out}
 
-def load_joined(root,calendar,key,*,on_joined_day=None):
+def load_joined(root,calendar,key,*,on_joined_day=None,on_keyed_day=None):
     inv,meta=inventory(root,calendar)
     c=Cohorts(calendar)
     footer=verify(root/NAME,key,calendar,BASELINE,on_row=c.price)
@@ -201,6 +201,8 @@ def load_joined(root,calendar,key,*,on_joined_day=None):
         if on_joined_day is not None:
             closes=np.array([c.bars[k[0],k[1]][i,1] for k,_ in rows],dtype=np.int64)
             on_joined_day(i,a.copy(),closes)
+        if on_keyed_day is not None:
+            on_keyed_day(i,tuple(k for k,_ in rows),a.copy())
         for (k,_),v in zip(rows,z):
             sha.update(enc([list(k),v.tolist()])+b"\n")
     c.bars.clear()
