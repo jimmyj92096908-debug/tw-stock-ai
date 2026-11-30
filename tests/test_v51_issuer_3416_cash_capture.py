@@ -1,8 +1,11 @@
 import hashlib
+import datetime as dt
+import json
+from unittest.mock import patch, MagicMock
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from scripts.v51_issuer_3416_cash_capture import HEADER, EXPECTED, inspect, replay
+from scripts.v51_issuer_3416_cash_capture import HEADER, EXPECTED, inspect, replay, make_receipt, verify_receipt, verify_directory, capture, URL
 
 def fixture(*rows):
     return ("<table>" + "".join("<tr>" + "".join("<td>"+s+"</td>" for s in r) + "</tr>" for r in rows) + "</table>").encode("utf-8")
@@ -57,6 +60,58 @@ class IssuerCapture(unittest.TestCase):
             self.assertFalse(r["original_retrieval_receipt_verified"])
             self.assertEqual(source.read_bytes(), raw)
             self.assertEqual(list(Path(d).iterdir()), [source])
+
+    def test_receipt_checks_and_no_approval(self):
+        raw = fixture(HEADER, EXPECTED)
+        stamp = dt.datetime.now(dt.timezone.utc).isoformat()
+        receipt = make_receipt(raw, stamp)
+        report = verify_receipt(raw, receipt)
+        self.assertTrue(report["receipt_content_consistency_verified"])
+        self.assertFalse(report["receipt_independently_authenticated"])
+        self.assertFalse(report["historical_publication_time_verified"])
+        self.assertEqual(report["approved_training_rows"], 0)
+        for key, value in (("raw_sha256", "0"*64), ("raw_size_bytes", 0),
+                           ("source_url", "https://example.com"),
+                           ("observed_at_utc", "2099-01-01T00:00:00+00:00"),
+                           ("observed_at_utc", "2023-06-30T00:00:00")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_receipt(raw, {**receipt, key: value})
+        with self.assertRaises(ValueError):
+            verify_receipt(raw+b" ", receipt)
+
+    def test_capture_preserves_receipt_before_failed_parse(self):
+        raw = b"<html>bad table</html>"
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.geturl.return_value = URL
+        response.headers.get_content_type.return_value = "text/html"
+        response.read.return_value = raw
+        with TemporaryDirectory() as d:
+            out = Path(d) / "new"
+            with patch("scripts.v51_issuer_3416_cash_capture.urllib.request.build_opener") as opener:
+                opener.return_value.open.return_value = response
+                with self.assertRaises(ValueError):
+                    capture(out)
+                self.assertEqual(opener.return_value.open.call_count, 1)
+                with self.assertRaises(FileExistsError):
+                    capture(out)
+            self.assertEqual((out/"source.html").read_bytes(), raw)
+            self.assertEqual(json.loads((out/"receipt.json").read_text(encoding="utf-8"))["raw_sha256"], hashlib.sha256(raw).hexdigest())
+            self.assertFalse((out/"candidate.json").exists())
+
+    def test_directory_verification_is_offline(self):
+        raw = fixture(HEADER, EXPECTED)
+        with TemporaryDirectory() as d:
+            out = Path(d)
+            (out/"source.html").write_bytes(raw)
+            (out/"receipt.json").write_text(json.dumps(make_receipt(raw, dt.datetime.now(dt.timezone.utc).isoformat())), encoding="utf-8")
+            with patch("scripts.v51_issuer_3416_cash_capture.urllib.request.build_opener", side_effect=AssertionError("unexpected network")):
+                report = verify_directory(out)
+            self.assertEqual(report["http_requests"], 0)
+            self.assertEqual(len(list(out.iterdir())), 2)
+            self.assertEqual(report["affected_5d_paths_previously_reported"], 4)
+            self.assertFalse(report["prior_event_binding_recomputed"])
 
 if __name__ == "__main__":
     unittest.main()

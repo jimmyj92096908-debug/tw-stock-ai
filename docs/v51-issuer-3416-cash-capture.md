@@ -7,3 +7,7 @@ Run offline synthetic tests with python -B -m unittest tests.test_v51_issuer_341
 ## Parser correction after owner pilot
 
 Owner logs: 12 tests passed; live HTTPS body was saved but parsing stopped at `unclosed cell`. Support HTML optional td/th/tr end tags and table group boundaries without relaxing exact header, target row, duplicate or truncation checks. Offline replay: `python -B -m scripts.v51_issuer_3416_cash_capture --replay PATH_TO_EXISTING_SOURCE_HTML`. This reads existing bytes, emits JSON only, makes no HTTP request, and does not assert the failed run's missing retrieval receipt or original observation time. The actual owner HTML must still pass before this correction can be accepted. No model approval.
+
+## Owner replay and prospective receipt
+
+Owner replay at 0c1913d4: 15 tests PASS; raw SHA-256 dbaf7b107efce593ca1aa0bd4a0ee32a8a578fe04dad45cae5925352d066a09e, issuer row cash 5, ex-date 2023-06-30, payment 2023-07-21. Prior report identified 4 five-day and 19 twenty-day paths; no new labels. A new one-request capture saves raw HTML and local receipt before parser execution, then checks consistency. `--verify-directory NEW_PRIVATE_DIRECTORY` verifies saved bytes and receipt offline without writing. Hash parity to prior owner replay is diagnostic; dynamic pages can differ. The local clock and JSON receipt are not third-party attestation or 2023 publication evidence. Prior event binding and path counts have not been recomputed. No new witness or training approval. Tests are synthetic and must run before owner capture.
