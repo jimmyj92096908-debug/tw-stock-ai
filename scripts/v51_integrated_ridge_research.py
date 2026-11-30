@@ -285,7 +285,7 @@ def evaluate(days,calendar,start,end,h):
     return {"status":"EXPLORATORY_FIT_COMPLETE","scheduled_windows":len(scheduled),
             "signal_dates":[calendar[i] for i in scheduled],"models":result}
 
-def run(root,calendar,key):
+def load_joined(root,calendar,key):
     panel=load_panel(root,calendar)
     c=Cohorts(calendar)
     footer=verify(root/NAME,key,calendar,BASELINE,on_row=c.price)
@@ -323,20 +323,24 @@ def run(root,calendar,key):
         a=np.stack([v for k,v in sorted(rows,key=lambda r:r[0])])
         a[:,:21]=cross_rank(a[:,:21])
         days[i]=a
-    results=[]
-    for year in ("2025","2026"):
-        start=next(i for i,d in enumerate(calendar) if d.startswith(year))
-        end=max(i for i,d in enumerate(calendar) if d.startswith(year))+1
-        for h in HORIZONS:
-            results.append({"year":year,"horizon":h,**evaluate(days,calendar,start,end,h)})
-    return {"status":"INTEGRATED_RIDGE_EXPLORATORY_REPLAY_COMPLETE","panel_sha256":PANEL_HASH,
+    return days,{"panel_sha256":PANEL_HASH,
             "panel_rows":len(panel.seen),"panel_numeric_counts":dict(zip(CHIP+FUND,map(int,panel.numeric))),
             "panel_dispositions":dict(panel.counts),"panel_provenance_true_counts":dict(panel.flags),
             "panel_signal_dates_by_year":dict(Counter(d[:4] for d in panel.dates)),
             "joined_counts":dict(joined),"unmatched_complete_panel_rows":len(panel.rows),
             "small_cohort_rows_excluded":small,"experiment_rows":sum(len(a) for a in days.values()),
             "experiment_dates":len(days),"experiment_dates_by_year":dict(Counter(calendar[i][:4] for i in days)),
-            "factor_fields":list(FIELDS)+list(CHIP)+list(FUND),"results":results,
+            "factor_fields":list(FIELDS)+list(CHIP)+list(FUND)}
+
+def run(root,calendar,key):
+    days,meta=load_joined(root,calendar,key)
+    results=[]
+    for year in ("2025","2026"):
+        start=next(i for i,d in enumerate(calendar) if d.startswith(year))
+        end=max(i for i,d in enumerate(calendar) if d.startswith(year))+1
+        for h in HORIZONS:
+            results.append({"year":year,"horizon":h,**evaluate(days,calendar,start,end,h)})
+    return {"status":"INTEGRATED_RIDGE_EXPLORATORY_REPLAY_COMPLETE",**meta,"results":results,
             "same_complete_feature_cohort":True,"cross_sectional_rank_transform":True,
             "minimum_train_dates":8,"minimum_train_rows":1000,"fixed_ridge_lambda":2,
             "training_labels_exit_strictly_before_test":True,"no_missing_value_imputation":True,
