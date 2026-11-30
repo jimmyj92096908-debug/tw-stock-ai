@@ -141,7 +141,8 @@ def numeric(v):
     return float(v)
 
 class Panel:
-    def __init__(self,calendar):
+    def __init__(self,calendar,*,on_numeric=None):
+        self.on_numeric=on_numeric
         self.index={d:i for i,d in enumerate(calendar)}
         self.rows={}
         self.seen=set()
@@ -174,6 +175,8 @@ class Panel:
         x=np.array([numeric(chip[f]) if chip is not None else float("nan") for f in CHIP]+
                    [numeric(fund[f]) for f in FUND])
         self.numeric+=np.isfinite(x)
+        if self.on_numeric is not None:
+            self.on_numeric(k,row,x.copy())
         if s in ("1589","1808"):
             self.counts["excluded_scope"]+=1
         elif d not in self.index:
@@ -189,12 +192,12 @@ class Panel:
                 self.rows[k]=x
                 self.counts["complete_extra_factors"]+=1
 
-def load_panel(root,calendar):
+def load_panel(root,calendar,*,on_numeric=None):
     p=root/PANEL
     before=p.stat()
     if before.st_size!=PANEL_SIZE:
         raise ValueError("PINNED_PANEL_SIZE")
-    panel=Panel(calendar)
+    panel=Panel(calendar,on_numeric=on_numeric)
     with p.open("rb") as f:
         summary,size,sha=stream_panel(f,panel.consume)
     after=p.stat()
