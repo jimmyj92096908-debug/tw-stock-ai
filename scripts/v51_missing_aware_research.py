@@ -160,7 +160,7 @@ def evaluate(days,calendar,start,end,h):
     return {"status":"MISSING_AWARE_FIT_COMPLETE","scheduled_windows":len(scheduled),
             "signal_dates":[calendar[i] for i in scheduled],"models":out}
 
-def load_joined(root,calendar,key):
+def load_joined(root,calendar,key,*,on_joined_day=None):
     inv,meta=inventory(root,calendar)
     c=Cohorts(calendar)
     footer=verify(root/NAME,key,calendar,BASELINE,on_row=c.price)
@@ -187,7 +187,6 @@ def load_joined(root,calendar,key):
         or dict(complete)!={"twse":24162,"tpex":13570}
         or sum(joined.values())+len(inv.rows)!=inv.counts["eligible_chip_rows"]):
         raise ValueError("PINNED_JOIN")
-    c.bars.clear()
     days={}
     small=0
     sha=hashlib.sha256()
@@ -199,8 +198,12 @@ def load_joined(root,calendar,key):
         a=np.stack([v for _,v in rows])
         z=transform(a[:,:21])
         days[i]=np.column_stack((z,a[:,21:]))
+        if on_joined_day is not None:
+            closes=np.array([c.bars[k[0],k[1]][i,1] for k,_ in rows],dtype=np.int64)
+            on_joined_day(i,a.copy(),closes)
         for (k,_),v in zip(rows,z):
             sha.update(enc([list(k),v.tolist()])+b"\n")
+    c.bars.clear()
     return days,{**meta,"joined_counts":dict(joined),
             "complete_join_reproduced":dict(complete),"unmatched_rows":len(inv.rows),
             "small_cohort_rows_excluded":small,"experiment_rows":sum(len(a) for a in days.values()),
