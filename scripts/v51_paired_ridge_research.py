@@ -172,7 +172,7 @@ def experiment(cohorts):
             reports.append({"test_year":year,"horizon":h,"models":result})
     return reports
 
-def run(root,calendar,key):
+def load_cohort(root,calendar,key):
     cohort=Cohorts(calendar)
     footer=verify(root/NAME,key,calendar,BASELINE,on_row=cohort.price)
     if footer["rows_sha256"]!=SNAPSHOT_HASH:
@@ -183,6 +183,13 @@ def run(root,calendar,key):
         or proof["applied_reference_sha256"]!=TRANSITION_HASH):
         raise ValueError("PINNED_PAIR")
     cohort.bars.clear()
+    if dict(cohort.label_counts)!={('twse','5'):802282,('twse','20'):787020,
+                                    ('tpex','5'):469257,('tpex','20'):458850}:
+        raise ValueError('PINNED_LABEL_COUNTS')
+    return cohort
+
+def run(root,calendar,key):
+    cohort=load_cohort(root,calendar,key)
     results=experiment(cohort)
     return {"status":"PAIRED_RIDGE_RETROSPECTIVE_RESEARCH_COMPLETE",
             "factor_fields":list(FIELDS),"pair_counts":dict(cohort.counts),
