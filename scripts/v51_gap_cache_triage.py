@@ -19,7 +19,9 @@ from src.tpex_dated_bulk_canary import parse_day
 def classify(gaps, root, parser=None):
     if sum(len(codes) for codes in gaps.values())>100_000:
         raise ValueError("GAP_LIMIT")
-    counts={m:Counter() for m in ("twse","tpex")}
+    counter_fields=("gap_keys","no_complete_cache_pair","valid_candidate_in_cache",
+                    "no_valid_candidate_in_parsed_cache","cache_pair_blocked","cache_pairs_parsed")
+    counts={m:Counter({k:0 for k in counter_fields}) for m in ("twse","tpex")}
     by_year={m:Counter() for m in counts}
     pending={m:Counter() for m in counts}
     for (m,d),codes in sorted(gaps.items()):

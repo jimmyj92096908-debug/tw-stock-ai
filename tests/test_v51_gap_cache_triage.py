@@ -41,3 +41,11 @@ class GapTriage(unittest.TestCase):
             r=classify({("twse",d):{"2330"}},root,parser=lambda m,p,d:[row(trade_date=d)]*2)
             self.assertEqual(r["markets"]["twse"]["counts"]["cache_pair_blocked"],1)
             self.assertEqual(r["markets"]["twse"]["counts"]["valid_candidate_in_cache"],0)
+
+    def test_empty_market_emits_all_zero_counters(self):
+        with TemporaryDirectory() as root:
+            r=classify({},root)
+            for m in ("twse","tpex"):
+                self.assertEqual(r["markets"][m]["counts"],
+                    {"gap_keys":0,"no_complete_cache_pair":0,"valid_candidate_in_cache":0,
+                     "no_valid_candidate_in_parsed_cache":0,"cache_pair_blocked":0,"cache_pairs_parsed":0})
