@@ -107,7 +107,8 @@ class Ledger:
             raise ValueError("VECTOR_COUNT")
         return {"rows":dict(self.counts),"latest_rows":dict(self.latest),"chunks":n,"vectors_sha256":self.sha.hexdigest()}
 
-def readback(path,key,calendar,input_hash,expected):
+def readback(path,key,calendar,input_hash,expected,*,on_row=None):
+    """Callback results are provisional until full footer authentication."""
     path=Path(path)
     if not path.is_file() or _is_reparse(path) or path.stat().st_size>MAX_BYTES:
         raise ValueError("FACTOR_FILE")
@@ -134,8 +135,11 @@ def readback(path,key,calendar,input_hash,expected):
             if not 1<=len(lines)<=CHUNK:
                 raise ValueError("FACTOR_CHUNK")
             for line in lines:
-                if ledger.add(json.loads(line))!=line:
+                row=json.loads(line)
+                if ledger.add(row)!=line:
                     raise ValueError("FACTOR_CANONICAL")
+                if on_row is not None:
+                    on_row(row)
     raise ValueError("FACTOR_FOOTER_MISSING")
 
 def build(source,dest,key,calendar,input_counts,input_hash,expected):
