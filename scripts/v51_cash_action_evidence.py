@@ -52,7 +52,7 @@ def period(receipt):
 def economics(row):
     return tuple(number(choose(row,aliases)) for aliases in (CASH,PREV,REF,BONUS,RIGHTS))
 
-def collect(root):
+def collect(root,*,on_period=None):
     root=Path(root)
     if not root.is_dir() or _is_reparse(root):
         raise ValueError("ROOT")
@@ -111,6 +111,8 @@ def collect(root):
                 rows=tables(obj,kind)
             except (ValueError,TypeError):
                 c["no_parseable_event_table"]+=1
+                if on_period is not None:
+                    on_period(m,kind,a,b,"no_parseable_table")
                 continue
             c["parsed_receipts"]+=1
             staged=[]
@@ -129,7 +131,11 @@ def collect(root):
                         staged.append((e[0],economics(r)))
             except (ValueError,TypeError,ArithmeticError):
                 c["parsed_receipt_row_blocked"]+=1
+                if on_period is not None:
+                    on_period(m,kind,a,b,"row_blocked")
                 continue
+            if on_period is not None:
+                on_period(m,kind,a,b,"parsed_with_outside_rows" if outside else "parsed_in_period")
             c["four_digit_outside_requested_rows"]+=outside
             c["receipts_with_outside_rows"]+=int(outside>0)
             c["cash_candidate_occurrences_in_requested_period"]+=len(staged)
