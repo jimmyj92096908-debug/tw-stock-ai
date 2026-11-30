@@ -120,7 +120,7 @@ class Audit:
                 "cash_scenario_rational_sha256":{str(h):s.hexdigest() for h,s in self.scenario_sha.items()},
                 "feature_sha256":FEATURE_SHA,"research_rows":TOTAL}
 
-def run(root,calendar,key):
+def run(root,calendar,key,*,audit_factory=None):
     events,_=frozen_events(root,calendar)
     if len(events)!=8223 or hashlib.sha256(enc(sorted(events))).hexdigest()!=FINAL_HASH:
         raise ValueError("PINNED_EVENTS")
@@ -135,7 +135,7 @@ def run(root,calendar,key):
     proof=reconcile(candidates,calendar,prices,on_witnesses=witnesses.extend)
     if proof["price_footer"]["rows_sha256"]!=SNAPSHOT_HASH or proof["strict_cash_witness_sha256"]!=WITNESS_SHA or len(witnesses)!=sum(v["strict_cash_arithmetic_witness"] for v in proof["markets"].values()):
         raise ValueError("PINNED_CASH_WITNESSES")
-    a=Audit(c,sorted(events),witnesses)
+    a=Audit(c,sorted(events),witnesses) if audit_factory is None else audit_factory(c,sorted(events),witnesses,candidates)
     joined=join_run(root,calendar,key,on_lag1=a.receive)
     return {"status":"EXPANDED_CHIP_LABEL_QUALITY_AUDIT_COMPLETE",**a.report(joined),
             "reference_sha256":EXPECTED_HASH,"event_identity_sha256":FINAL_HASH,"candidate_events":len(events),
