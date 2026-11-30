@@ -209,3 +209,7 @@ Owner 026bd2a: 12/12 local and CI pass; first 3 TWSE requests 956/966/1000 rows,
 
 ## Deferred TWSE date isolation
 Owner 3cc0f646: 15/15 local and CI success, second continuation stopped at 2024-04-30 TimeoutError, no new data, both expanded hashes preserved. New isolated batch defers that date and requests only other 20 pinned dates with 20-second spacing, no automatic retry, stop on second transport timeout/reset, immediately stop on HTTP/TLS/schema errors. Verifies both previous reports and full pinned baseline before requests, reuses prior data without overwrite; separate third directory, offline replay. No model fit, DB or LINE. CI/local pending.
+
+
+## Expanded daily chip join and lag sensitivity
+Owner 2243918: 18/18 local and CI success; all 20 isolated TWSE dates admitted,20702 additional arithmetic rows, no blockers. Expanded TWSE 956286 arithmetic/754882 strict20 rows/790 dates; TPEx688650/467087/810; common790; deferred 2024-04-30. Pin both expanded row/window hashes and exact repair counts; preserve original cache. New merge callback feeds authenticated price/volume normalization, exact technical pair keys, compare same-session versus exact prior-reference-session institutional windows at signal date; no forward fill. Count raw label completeness, keyed feature hashes and annual coverage only, no fit or model selection on previously examined years. Lag1 is a conservative timing assumption, not historical publication/vintage proof. No HTTP, DB or LINE. CI/local pending.

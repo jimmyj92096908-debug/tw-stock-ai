@@ -157,12 +157,12 @@ def retrieve(root,*,fetcher=fetch,pause=time.sleep,dates=DATES,output=RESUME,int
         json.dump(report,f,indent=2,ensure_ascii=True,allow_nan=False)
     return report
 
-def merge(root,calendar,extra,*,replayer=replay):
+def merge(root,calendar,extra,*,replayer=replay,on_window=None):
     available=date_sets(root,calendar)
     if any(set(v)&available or not set(v)<=set(DATES) or not set(v)<=set(calendar) for v in extra.values()):
         raise ValueError("REPAIR_DATE_OVERLAP")
     old=Windows(calendar)
-    new=Windows(calendar)
+    new=Windows(calendar,on_window=on_window)
     pending={m:iter(sorted(extra[m])) for m in PINS}
     nxt={m:next(pending[m],None) for m in PINS}
     def flush(m,limit):
