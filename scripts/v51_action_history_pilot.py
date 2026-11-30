@@ -87,7 +87,7 @@ def baseline(root,targets):
             raise ValueError("TARGET_ALREADY_REQUESTED_IN_BASELINE")
     return set(identities)
 
-def pilot(root,*,fetcher=fetch,pause=time.sleep,baseline_reader=baseline,targets=None,output=OUTPUT):
+def pilot(root,*,fetcher=fetch,pause=time.sleep,baseline_reader=baseline,targets=None,output=OUTPUT,inspector=inspect):
     root=Path(root)
     if not root.is_dir() or _is_reparse(root):
         raise ValueError("ROOT")
@@ -95,7 +95,8 @@ def pilot(root,*,fetcher=fetch,pause=time.sleep,baseline_reader=baseline,targets
     if not 0<len(targets)<=24 or len(set(targets))!=len(targets):
         raise ValueError("TARGET_LIMIT")
     if output not in (OUTPUT,"v51-action-history-summer-2023-2026-01",
-                      "v51-action-twse-ex-remaining-01","v51-action-twse-ex-remaining-02"):
+                      "v51-action-twse-ex-remaining-01","v51-action-twse-ex-remaining-02",
+                      "v51-action-final-gap-01","v51-action-final-gap-02","v51-action-final-gap-03"):
         raise ValueError("OUTPUT_SCOPE")
     old=baseline_reader(root,targets)
     dest=root/output
@@ -127,7 +128,7 @@ def pilot(root,*,fetcher=fetch,pause=time.sleep,baseline_reader=baseline,targets
             raw2=path.read_bytes()
             if hashlib.sha256(raw2).hexdigest()!=h or json.loads(rp.read_text(encoding="utf-8"))!=receipt:
                 raise ValueError("READBACK")
-            status,found,n,outside=inspect(raw2,m,k,a,b)
+            status,found,n,outside=inspector(raw2,m,k,a,b)
             for identity,cash,shares in found:
                 events[identity].add((str(cash) if cash is not None else None,
                                       str(shares) if shares is not None else None))

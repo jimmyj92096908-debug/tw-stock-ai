@@ -28,7 +28,7 @@ def read(path,limit):
 def decode(raw):
     return json.loads(raw.decode("utf-8-sig"),parse_constant=lambda _: (_ for _ in ()).throw(ValueError("NONFINITE")))
 
-def replay_pair(folder,target,evidence,*,on_verified=None):
+def replay_pair(folder,target,evidence,*,on_verified=None,inspector=inspect):
     m,k,a,b=target
     stem=f"{m}-{k}-{a.isoformat()[:7]}"
     raw=read(folder/(stem+".response.json"),MAX_BYTES)
@@ -39,7 +39,7 @@ def replay_pair(folder,target,evidence,*,on_verified=None):
         raise ValueError("RECEIPT_MISMATCH")
     if any(evidence.get(key)!=value for key,value in receipt.items()):
         raise ValueError("REPORT_RECEIPT_MISMATCH")
-    status,found,n,outside=inspect(raw,m,k,a,b)
+    status,found,n,outside=inspector(raw,m,k,a,b)
     if any(evidence.get(key)!=value for key,value in {"status":status,"source_rows":n,
           "outside_rows":outside,"candidate_occurrences":len(found)}.items()):
         raise ValueError("REPLAY_MISMATCH")

@@ -7,7 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import time
-from scripts.v51_action_history_pilot import pilot,fetch
+from scripts.v51_action_history_pilot import pilot,fetch,inspect
 from scripts.v51_action_history_compatible import recover
 from scripts.v51_action_history_replay import read,decode,replay_pair
 from scripts.v51_cash_action_evidence import collect
@@ -48,7 +48,7 @@ def baseline(root,calendar):
                 records.append((m,k,a,b,st))
     return set(events),records
 
-def replay_batch(root,old,records,calendar,*,targets=None,output=OUTPUT,on_events=None):
+def replay_batch(root,old,records,calendar,*,targets=None,output=OUTPUT,on_events=None,inspector=inspect):
     folder=Path(root)/output
     if not folder.is_dir() or _is_reparse(folder):
         raise ValueError("BATCH_DIRECTORY")
@@ -65,7 +65,7 @@ def replay_batch(root,old,records,calendar,*,targets=None,output=OUTPUT,on_event
     outcomes=Counter()
     windows=[]
     for target,e in zip(targets,evidence):
-        found,d=replay_pair(folder,target,e)
+        found,d=replay_pair(folder,target,e,inspector=inspector)
         m,k,a,b=target
         st=d["original_status"]
         outcomes[st]+=1
