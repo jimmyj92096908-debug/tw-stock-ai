@@ -61,7 +61,7 @@ def parse_month(raw, receipt, month):
         dates.add(d)
     return dates
 
-def audit(root, expected_batches=48):
+def audit(root, expected_batches=48, supplemental=None):
     root=Path(root)
     folder=root/"official-market-calendar-cache"
     if not folder.is_dir() or _is_reparse(folder):
@@ -85,6 +85,28 @@ def audit(root, expected_batches=48):
                     schemas[schema]+=1
             except (ValueError,OSError,TypeError):
                 pass
+    supplemental_errors={}
+    supplemental_used=[]
+    if supplemental is not None:
+        supplemental=Path(supplemental)
+        if not supplemental.is_dir() or _is_reparse(supplemental):
+            raise ValueError("SUPPLEMENTAL_DIRECTORY_UNAVAILABLE")
+        for month in months():
+            p=supplemental/f"twse-fmtqik-{month}.response.json"
+            receipt_path=supplemental/f"twse-fmtqik-{month}.receipt.json"
+            if not p.exists() and not receipt_path.exists():
+                continue
+            try:
+                raw=read_file(p)
+                receipt=json.loads(read_file(receipt_path).decode("utf-8-sig"))
+                dates=parse_month(raw,receipt,month)
+                if month in reference and not reference[month]<=dates:
+                    raise ValueError("SUPPLEMENT_LOSES_PRIOR_DATES")
+                reference[month]=dates
+                errors.pop(month,None)
+                supplemental_used.append(month)
+            except (ValueError,OSError,TypeError,KeyError,AttributeError) as e:
+                supplemental_errors[month]="SUPPLEMENT_LOSES_PRIOR_DATES" if str(e)=="SUPPLEMENT_LOSES_PRIOR_DATES" else type(e).__name__
     # Verify one already-observed matching raw digest recipe before counting dates.
     # A date enters only when at least one original row meets the same OHLCV gate.
     observed={m:set() for m in MARKETS}
@@ -124,6 +146,7 @@ def audit(root, expected_batches=48):
             "reference_months_expected":len(list(months())),"reference_months_parsed":len(reference),
             "reference_months_by_year":dict(Counter(m[:4] for m in reference)),
             "reference_month_errors":errors,"failed_response_schema_keys":dict(schemas),
+            "supplemental_months_used":supplemental_used,"supplemental_month_errors":supplemental_errors,
             "reference_dates":len(ref),"reference_date_set_sha256":hashlib.sha256(json.dumps(sorted(ref),separators=(",",":")).encode()).hexdigest(),
             "v51_batches_digest_matched":matched,"v51_batch_errors":dict(batch_errors),"markets":comparisons,
             "tpex_comparison_uses_twse_reference_only":True,"historical_calendar_coverage_verified":False,
