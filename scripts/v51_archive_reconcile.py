@@ -34,7 +34,7 @@ def discover_archives(root):
                     raise ValueError("ARCHIVE_SCAN_LIMIT")
     return sorted(paths)
 
-def reconcile(db, archive_dir, key, issuer_roster, expected_archives=28, calendar=None, full_roster=None, gap_cache_root=None, freeze_gap_queue=False):
+def reconcile(db, archive_dir, key, issuer_roster, expected_archives=28, calendar=None, full_roster=None, gap_cache_root=None, freeze_gap_queue=False, snapshot_root=None):
     counts=Counter()
     root=Path(archive_dir)
     if not root.is_dir() or _is_reparse(root):
@@ -113,24 +113,35 @@ def reconcile(db, archive_dir, key, issuer_roster, expected_archives=28, calenda
     review=any(counts[k] for k in ("archive_errors","invalid_identity","outside_frozen_dates","invalid_ohlcv","archive_internal_conflict_keys","different_ohlcv_overlap_keys","prequarantined_overlap_keys"))
     depth=None
     gap_triage=None
+    snapshot=None
     if calendar is not None:
         if review or counts["authenticated_archives"]!=expected_archives or full_roster is None:
             depth={"status":"ARCHIVE_BASELINE_REVIEW_REQUIRED"}
         else:
             from scripts.v51_issuer_depth import summarize_depth
-            gap_keys={} if gap_cache_root is not None else None
+            gap_keys={} if gap_cache_root is not None or snapshot_root is not None else None
             depth=summarize_depth(db.execute(combined+"SELECT m,s,d FROM combined ORDER BY m,s,d"),calendar,full_roster,gap_keys)
             if gap_keys is not None and depth["status"]=="ISSUER_DEPTH_DIAGNOSTIC_COMPLETE":
                 expected=sum(x["internal_unobserved_slots"]+x["after_last_observed_slots"] for x in depth["markets"].values())
                 if expected!=sum(map(len,gap_keys.values())):
                     raise ValueError("GAP_KEY_CONSERVATION")
-                from scripts.v51_gap_cache_triage import classify
-                gap_triage=classify(gap_keys,gap_cache_root)
-                from scripts.v51_monthly_gap_review import review as monthly_review
-                gap_triage['monthly_cache_review']=monthly_review(gap_keys,gap_cache_root)
-                if freeze_gap_queue:
-                    from scripts.v51_gap_queue import freeze
-                    gap_triage["frozen_gap_queue"]=freeze(gap_cache_root,gap_keys,calendar,markets)
-    return {"issuer_depth":depth,"gap_cache_triage":gap_triage,"status":"ARCHIVE_OVERLAP_REVIEW_REQUIRED" if review else "ARCHIVE_OVERLAP_DIAGNOSTIC_COMPLETE",
+                if gap_cache_root is not None:
+                    from scripts.v51_gap_cache_triage import classify
+                    gap_triage=classify(gap_keys,gap_cache_root)
+                    from scripts.v51_monthly_gap_review import review as monthly_review
+                    gap_triage['monthly_cache_review']=monthly_review(gap_keys,gap_cache_root)
+                    if freeze_gap_queue:
+                        from scripts.v51_gap_queue import freeze
+                        gap_triage["frozen_gap_queue"]=freeze(gap_cache_root,gap_keys,calendar,markets)
+                if snapshot_root is not None:
+                    from scripts.v51_research_snapshot import save
+                    # Same reconciliation predicates, with OHLCV signature retained.
+                    sql="""SELECT b.m,b.s,b.d,b.signature FROM bars b LEFT JOIN archive_bars a USING(m,s,d)
+                    WHERE b.conflict=0 AND (a.m IS NULL OR (a.conflict=0 AND a.signature=b.signature))
+                    UNION ALL
+                    SELECT a.m,a.s,a.d,a.signature FROM archive_bars a LEFT JOIN bars b USING(m,s,d)
+                    WHERE a.conflict=0 AND b.m IS NULL ORDER BY 1,2,3"""
+                    snapshot=save(snapshot_root,key,db.execute(sql),calendar,gap_keys)
+    return {"research_snapshot":snapshot,"issuer_depth":depth,"gap_cache_triage":gap_triage,"status":"ARCHIVE_OVERLAP_REVIEW_REQUIRED" if review else "ARCHIVE_OVERLAP_DIAGNOSTIC_COMPLETE",
         "counts":dict(counts),"combined_markets":markets,"comparison_fields":"OHLCV_ONLY",
         "current_listing_verified":False,"volume_basis_verified":False,"approved_training_rows":0,"model_release":"BLOCKED"}

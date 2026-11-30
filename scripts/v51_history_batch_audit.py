@@ -131,7 +131,7 @@ def canonical_bar(r,selected,roster_kind='date'):
         raise ValueError("OHLCV_RANGE")
     return m,s,d,",".join(map(str,(*vals,v))),r["source"]
 
-def audit(root, expected=48, progress=False, roster_kind="date", archive_dir=None, archive_key=None, calendar=None, gap_triage=False, freeze_gap_queue=False):
+def audit(root, expected=48, progress=False, roster_kind="date", archive_dir=None, archive_key=None, calendar=None, gap_triage=False, freeze_gap_queue=False, save_research_snapshot=False):
     if roster_kind not in ("date","issuer"):
         raise ValueError("ROSTER_KIND")
     if not 1<=expected<=48:
@@ -228,7 +228,7 @@ def audit(root, expected=48, progress=False, roster_kind="date", archive_dir=Non
                 archive_report={"status":"V51_BASELINE_OR_KEY_REQUIRED"}
             else:
                 from scripts.v51_archive_reconcile import reconcile
-                archive_report=reconcile(db,archive_dir,archive_key,expected_roster["twse"],calendar=calendar,full_roster=expected_roster,gap_cache_root=root if gap_triage else None,freeze_gap_queue=freeze_gap_queue)
+                archive_report=reconcile(db,archive_dir,archive_key,expected_roster["twse"],calendar=calendar,full_roster=expected_roster,gap_cache_root=root if gap_triage else None,freeze_gap_queue=freeze_gap_queue,snapshot_root=root if save_research_snapshot else None)
         return {"status":"V51_DIAGNOSTIC_COMPLETE" if counts["digest_matched_batches"]==expected and common and not row_errors and not counts["conflicting_occurrences"] and not counts["batch_roster_entries_without_valid_bar"] and all(not x[missing_name] for x in markets.values()) else "V51_DIAGNOSTIC_REVIEW_REQUIRED",
             "expected_batches":expected,"selected_roster_kind":roster_kind,"counts":dict(counts),"batch_errors":dict(failures),"row_errors":dict(row_errors),
             "common_matching_hash_recipes":sorted(map(recipe_name,common)) if counts["digest_matched_batches"] else [],
@@ -250,7 +250,10 @@ if __name__=="__main__":
     p.add_argument("--calendar-supplement",type=Path)
     p.add_argument("--gap-cache-triage",action="store_true")
     p.add_argument('--freeze-gap-queue',action='store_true')
+    p.add_argument('--save-research-snapshot',action='store_true')
     args=p.parse_args()
+    if args.save_research_snapshot and not args.calendar_supplement:
+        p.error('Snapshot requires frozen calendar and authenticated archives')
     if args.freeze_gap_queue and not args.gap_cache_triage:
         p.error('Queue requires gap-cache triage')
     if args.gap_cache_triage and not args.calendar_supplement:
@@ -272,6 +275,6 @@ if __name__=="__main__":
             raise SystemExit("EXISTING_VAULT_UNLOCK_FAILED") from None
     try:
         print("=== V51 BATCH CONTENT AUDIT ===")
-        print(json.dumps(audit(args.root,progress=True,roster_kind=args.roster_kind,archive_dir=args.archive_dir,archive_key=key,calendar=calendar,gap_triage=args.gap_cache_triage,freeze_gap_queue=args.freeze_gap_queue),indent=2,allow_nan=False))
+        print(json.dumps(audit(args.root,progress=True,roster_kind=args.roster_kind,archive_dir=args.archive_dir,archive_key=key,calendar=calendar,gap_triage=args.gap_cache_triage,freeze_gap_queue=args.freeze_gap_queue,save_research_snapshot=args.save_research_snapshot),indent=2,allow_nan=False))
     finally:
         del key
