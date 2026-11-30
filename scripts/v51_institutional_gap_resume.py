@@ -43,14 +43,16 @@ def fetch(params):
     return raw
 
 def error(e):
-    r=e.reason if isinstance(e,URLError) else e
+    r=getattr(e,"reason",None) if isinstance(e,URLError) else e
     out={"error_type":type(e).__name__,"reason_type":type(r).__name__}
     if isinstance(e,HTTPError):
         out["http_status"]=e.code
     if isinstance(r,ssl.SSLCertVerificationError):
-        out["certificate_verify_code"]=r.verify_code
+        code=getattr(r,"verify_code",None)
+        out["certificate_verify_code"]=code if type(code) is int else None
     if isinstance(r,ssl.SSLError):
-        out["ssl_reason"]=r.reason
+        reason=getattr(r,"reason",None)
+        out["ssl_reason"]=reason if isinstance(reason,str) and len(reason)<=120 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for c in reason) else None
     if isinstance(e,ValueError) and str(e).isupper() and len(str(e))<80:
         out["error_code"]=str(e)
     return out
