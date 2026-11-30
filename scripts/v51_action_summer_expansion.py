@@ -48,12 +48,14 @@ def baseline(root,calendar):
                 records.append((m,k,a,b,st))
     return set(events),records
 
-def replay_batch(root,old,records,calendar):
-    folder=Path(root)/OUTPUT
+def replay_batch(root,old,records,calendar,*,targets=None,output=OUTPUT,on_events=None):
+    folder=Path(root)/output
     if not folder.is_dir() or _is_reparse(folder):
         raise ValueError("BATCH_DIRECTORY")
     report=decode(read(folder/"report.json",1_000_000))
-    targets=plan()
+    targets=plan() if targets is None else list(targets)
+    if not 0<len(targets)<=24 or len(set(targets))!=len(targets):
+        raise ValueError("TARGET_LIMIT")
     if not isinstance(report,dict) or report.get("status")!="ACTION_HISTORY_PILOT_ATTEMPTS_COMPLETE" or report.get("http_request_attempts")!=len(targets):
         raise ValueError("BATCH_INCOMPLETE")
     evidence=report.get("receipt_evidence")
@@ -86,6 +88,8 @@ def replay_batch(root,old,records,calendar):
     for m,s,d,t in old|ids:
         types[m,s,d].add(t)
     combined=sorted(old|ids)
+    if on_events is not None:
+        on_events(tuple(combined))
     return {"status":"TWSE_SUMMER_EXPANSION_REPLAY_COMPLETE","receipt_pairs_verified":len(targets),
             "prior_candidate_count":len(old),**expected,"combined_candidate_count":len(combined),
             "combined_candidate_sha256":hashlib.sha256(enc(combined)).hexdigest(),

@@ -94,7 +94,8 @@ def pilot(root,*,fetcher=fetch,pause=time.sleep,baseline_reader=baseline,targets
     targets=plan() if targets is None else list(targets)
     if not 0<len(targets)<=24 or len(set(targets))!=len(targets):
         raise ValueError("TARGET_LIMIT")
-    if output not in (OUTPUT,"v51-action-history-summer-2023-2026-01"):
+    if output not in (OUTPUT,"v51-action-history-summer-2023-2026-01",
+                      "v51-action-twse-ex-remaining-01","v51-action-twse-ex-remaining-02"):
         raise ValueError("OUTPUT_SCOPE")
     old=baseline_reader(root,targets)
     dest=root/output
