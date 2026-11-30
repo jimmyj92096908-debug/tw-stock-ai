@@ -34,7 +34,7 @@ def discover_archives(root):
                     raise ValueError("ARCHIVE_SCAN_LIMIT")
     return sorted(paths)
 
-def reconcile(db, archive_dir, key, issuer_roster, expected_archives=28, calendar=None, full_roster=None, gap_cache_root=None):
+def reconcile(db, archive_dir, key, issuer_roster, expected_archives=28, calendar=None, full_roster=None, gap_cache_root=None, freeze_gap_queue=False):
     counts=Counter()
     root=Path(archive_dir)
     if not root.is_dir() or _is_reparse(root):
@@ -128,6 +128,9 @@ def reconcile(db, archive_dir, key, issuer_roster, expected_archives=28, calenda
                 gap_triage=classify(gap_keys,gap_cache_root)
                 from scripts.v51_monthly_gap_review import review as monthly_review
                 gap_triage['monthly_cache_review']=monthly_review(gap_keys,gap_cache_root)
+                if freeze_gap_queue:
+                    from scripts.v51_gap_queue import freeze
+                    gap_triage["frozen_gap_queue"]=freeze(gap_cache_root,gap_keys,calendar,markets)
     return {"issuer_depth":depth,"gap_cache_triage":gap_triage,"status":"ARCHIVE_OVERLAP_REVIEW_REQUIRED" if review else "ARCHIVE_OVERLAP_DIAGNOSTIC_COMPLETE",
         "counts":dict(counts),"combined_markets":markets,"comparison_fields":"OHLCV_ONLY",
         "current_listing_verified":False,"volume_basis_verified":False,"approved_training_rows":0,"model_release":"BLOCKED"}
