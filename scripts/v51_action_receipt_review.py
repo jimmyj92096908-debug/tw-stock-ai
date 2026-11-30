@@ -85,7 +85,7 @@ def event(row,m,k):
     # Do not equate ex-reference price difference, blank fields, or stock rights to cash payout.
     return (m,s,d.isoformat(),typ),choose(row,CASH),choose(row,SHARES)
 
-def audit(root):
+def audit(root,*,on_events=None):
     root=Path(root)
     if not root.is_dir() or _is_reparse(root):
         raise ValueError("ROOT")
@@ -163,6 +163,8 @@ def audit(root):
                     c["candidate_occurrences"]+=1
             except (ValueError,TypeError,KeyError,ArithmeticError):
                 c["matched_payload_not_parsed"]+=1
+    if on_events is not None:
+        on_events(tuple(sorted(events)))
     by_type=Counter((m,t) for m,s,d,t in events)
     return {"status":"ACTION_RECEIPT_REVIEW_COMPLETE","folders":stats,"bytes_examined":total,
             "receipt_key_shapes":{k:dict(v) for k,v in schema.items()},

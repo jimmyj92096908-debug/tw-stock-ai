@@ -71,8 +71,11 @@ class Paths:
         return {"markets":self.stats,"complete_paths_by_signal_year":self.complete_by_year,
                 "raw_path_rational_digest":{str(h):v.hexdigest() for h,v in self.hashes.items()}}
 
-def analyze(price_path,factor_path,key,calendar,price_counts,price_hash,factor_counts,factor_hash):
-    acc=Paths(calendar)
+def analyze(price_path,factor_path,key,calendar,price_counts,price_hash,factor_counts,factor_hash,*,acc=None):
+    if acc is None:
+        acc=Paths(calendar)
+    if acc.calendar!=calendar:
+        raise ValueError('ACCUMULATOR_CALENDAR')
     p=verify(price_path,key,calendar,price_counts,on_row=acc.price)
     if p["rows_sha256"]!=price_hash or dict(acc.counts)!=price_counts:
         raise ValueError("PINNED_PRICE_MISMATCH")
