@@ -169,3 +169,7 @@ Owner 7fed9ce: 17/17 selected tests and CI success; 16646 exact research overlay
 
 ## Daily institutional envelope replay
 Owner 3664933 tail: TPEx 919 dated candidates /1216, 297 absent; sampled embedded hashes match. TWSE aggregate and local test summary truncated; CI success. New offline census reads both frozen local cache folders, checks embedded raw SHA or same-date receipt digest match, body date and status, nested table schemas and row widths, aggregates exact headers and annual counts. Receipt hash matching is diagnostic only; URL path/query binding, official historical publication time, row units and net arithmetic not yet established. No model fit, source requests, DB or LINE. CI/local replay pending.
+
+
+## Institutional row arithmetic and TPEx table diagnosis
+Owner ec44087: 5/5 selected tests and CI success; 1838 TWSE files,919 TPEx envelopes,919 hash-bound dates each; TWSE 1120461 equal-width rows across 919 tables, TPEx all 919 TABLE_SCHEMA_UNRECOGNIZED despite embedded hash match. Endpoint observed www.tpex.org.tw/www/zh-tw/insti/dailyTrade. New bound-body callback does not depend on prior table admission. TWSE exact header, integer shares, five buy-minus-sell checks, dealer components and total excluding separate foreign dealer net; alternate total counted separately, duplicate securities rejected. Four-digit codes not official roster proof. TPEx per-table structural census including non-string/empty fields, grouping and row widths, not guessed numeric mappings. No fit, HTTP, DB, LINE or release. CI/local pending.

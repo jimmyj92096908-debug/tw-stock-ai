@@ -79,7 +79,7 @@ def replay(obj,market,day):
                     "equal_width_rows":sum(isinstance(r,list) and len(r)==len(fields) for r in rows)})
     return "DATE_AND_TABLE_STRUCTURE_MATCH",out
 
-def run(root,calendar):
+def run(root,calendar,*,on_bound=None):
     ref=set(calendar)
     result={}
     for market,name in FOLDERS.items():
@@ -138,6 +138,8 @@ def run(root,calendar):
             else:
                 counts["response_without_matching_receipt_hash"]+=1
                 continue
+            if on_bound is not None:
+                on_bound(market,d,o)
             status,ts=replay(o,market,d)
             counts[status]+=1
             if status!="DATE_AND_TABLE_STRUCTURE_MATCH":
