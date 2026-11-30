@@ -28,15 +28,39 @@ def digest(rows, recipe):
 def recipe_name(r):
     return "sort=%s,ascii=%s,compact=%s" % r
 
-def day(s):
-    if not isinstance(s,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",s):
-        raise ValueError("DATE_FORMAT")
-    d=date.fromisoformat(s)
-    if not date(2021,11,23)<=d<=date(2026,11,30):
-        raise ValueError("DATE_OUTSIDE_FROZEN_SCOPE")
-    return s
+def date_shape(s):
+    # Output structure, not arbitrary source strings or private values.
+    if not isinstance(s,str):
+        return type(s).__name__
+    if len(s)>40:
+        return "long_string"
+    return re.sub(r"[^# /:TZ+.-]", "?", re.sub(r"[0-9]", "#", s))
 
-def load_batch(p, n):
+def day(s):
+    if not isinstance(s,str) or len(s)>40:
+        raise ValueError("DATE_FORMAT")
+    # Accept only explicit year-first representations. Never reinterpret a
+    # time zone or non-midnight timestamp as a different trading session.
+    patterns = (
+        (r"([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[ T]00:00:00(?:\.0{1,6})?)?",0),
+        (r"([0-9]{4})/([0-9]{1,2})/([0-9]{1,2})",0),
+        (r"([0-9]{4})([0-9]{2})([0-9]{2})",0),
+        (r"([0-9]{3})[/-]([0-9]{1,2})[/-]([0-9]{1,2})",1911),
+    )
+    for pattern,offset in patterns:
+        match=re.fullmatch(pattern,s)
+        if match:
+            y,m,d=map(int,match.groups())
+            try:
+                parsed=date(y+offset,m,d)
+            except ValueError:
+                raise ValueError("DATE_INVALID") from None
+            if not date(2021,11,23)<=parsed<=date(2026,11,30):
+                raise ValueError("DATE_OUTSIDE_FROZEN_SCOPE")
+            return parsed.isoformat()
+    raise ValueError("DATE_FORMAT")
+
+def load_batch(p, n, shapes=None):
     if p.is_symlink() or not p.is_file() or p.stat().st_size>MAX_BYTES:
         raise ValueError("FILE_LIMIT")
     with gzip.open(p,"rb") as f:
@@ -54,6 +78,16 @@ def load_batch(p, n):
     if not isinstance(roster,dict) or set(roster)!=set(MARKETS):
         raise ValueError("ROSTER_SCHEMA")
     selected={}
+    if shapes is not None:
+        for r in obj["rows"]:
+            if isinstance(r,dict):
+                shapes["row:"+date_shape(r.get("trade_date"))]+=1
+    # Collect both roster structures before attempting conversion.
+    if shapes is not None:
+        for market,days in roster.items():
+            if isinstance(days,list) and len(days)<=1000:
+                for value in days:
+                    shapes["roster:"+market+":"+date_shape(value)]+=1
     for market,days in roster.items():
         if not isinstance(days,list) or len(days)>1000:
             raise ValueError("ROSTER_LIMIT")
@@ -96,6 +130,7 @@ def audit(root, expected=48, progress=False):
     failures=Counter()
     row_errors=Counter()
     labels=Counter()
+    shapes=Counter()
     common=set(RECIPES)
     expected_dates=defaultdict(set)
     observed=defaultdict(set)
@@ -105,7 +140,7 @@ def audit(root, expected=48, progress=False):
         for n in range(1,expected+1):
             p=root/f"v51-history-batch-{n}.raw.json.gz"
             try:
-                obj,selected=load_batch(p,n)
+                obj,selected=load_batch(p,n,shapes)
                 counts["readable_batches"]+=1
                 rows=obj["rows"]
                 counts["rows_in_readable_batches"]+=len(rows)
@@ -138,24 +173,24 @@ def audit(root, expected=48, progress=False):
                                 counts["conflicting_occurrences"]+=1
                                 db.execute("UPDATE bars SET conflict=1 WHERE m=? AND s=? AND d=?",(m,s,d))
                     except (ValueError,InvalidOperation,TypeError) as e:
-                        row_errors[str(e) if str(e) in {"ROW_SCHEMA","ROW_IDENTITY_OR_ROSTER","SOURCE_LABEL","PRICE_FORMAT","PRICE_PRECISION","OHLCV_RANGE","DATE_FORMAT","DATE_OUTSIDE_FROZEN_SCOPE"} else "ROW_VALUE_ERROR"]+=1
+                        row_errors[str(e) if str(e) in {"ROW_SCHEMA","ROW_IDENTITY_OR_ROSTER","SOURCE_LABEL","PRICE_FORMAT","PRICE_PRECISION","OHLCV_RANGE","DATE_FORMAT","DATE_INVALID","DATE_OUTSIDE_FROZEN_SCOPE"} else "ROW_VALUE_ERROR"]+=1
                 db.commit()
             except (ValueError,OSError,EOFError,TypeError,KeyError) as e:
                 counts["blocked_batches"]+=1
-                failures[str(e) if str(e) in {"FILE_LIMIT","DECOMPRESS_LIMIT","BATCH_SCHEMA","ROSTER_SCHEMA","ROSTER_LIMIT","DUPLICATE_ROSTER_DATE","DATE_FORMAT","DATE_OUTSIDE_FROZEN_SCOPE","NO_DIAGNOSTIC_HASH_MATCH"} else type(e).__name__]+=1
+                failures[str(e) if str(e) in {"FILE_LIMIT","DECOMPRESS_LIMIT","BATCH_SCHEMA","ROSTER_SCHEMA","ROSTER_LIMIT","DUPLICATE_ROSTER_DATE","DATE_FORMAT","DATE_INVALID","DATE_OUTSIDE_FROZEN_SCOPE","NO_DIAGNOSTIC_HASH_MATCH"} else type(e).__name__]+=1
             if progress:
                 print(f"V51 AUDIT {n}/{expected} matched={counts['digest_matched_batches']} candidates={counts['valid_candidate_occurrences']}",flush=True)
         markets={}
         for m in MARKETS:
             totals=db.execute("SELECT COUNT(*),COUNT(DISTINCT d),COUNT(DISTINCT s),MIN(d),MAX(d) FROM bars WHERE m=? AND conflict=0",(m,)).fetchone()
             markets[m]={"unique_nonconflicting_candidates":totals[0],"observed_dates":totals[1],"issuer_codes":totals[2],"start":totals[3],"end":totals[4],
-                "selected_dates":len(expected_dates[m]),"selected_dates_without_valid_candidate":len(expected_dates[m]-observed[m]),
+                "selected_dates":len(expected_dates[m]),"selected_dates_without_valid_candidate":len(expected_dates[m]-{x[0] for x in db.execute("SELECT DISTINCT d FROM bars WHERE m=? AND conflict=0",(m,))}),
                 "quarantined_conflicting_keys":db.execute("SELECT COUNT(*) FROM bars WHERE m=? AND conflict=1",(m,)).fetchone()[0],
                 "rows_by_year":dict(db.execute("SELECT substr(d,1,4),COUNT(*) FROM bars WHERE m=? AND conflict=0 GROUP BY 1",(m,)))}
-        return {"status":"V51_DIAGNOSTIC_COMPLETE" if counts["digest_matched_batches"]==expected and common and not row_errors else "V51_DIAGNOSTIC_REVIEW_REQUIRED",
+        return {"status":"V51_DIAGNOSTIC_COMPLETE" if counts["digest_matched_batches"]==expected and common and not row_errors and not counts["conflicting_occurrences"] and all(not x["selected_dates_without_valid_candidate"] for x in markets.values()) else "V51_DIAGNOSTIC_REVIEW_REQUIRED",
             "expected_batches":expected,"counts":dict(counts),"batch_errors":dict(failures),"row_errors":dict(row_errors),
             "common_matching_hash_recipes":sorted(map(recipe_name,common)) if counts["digest_matched_batches"] else [],
-            "producer_hash_recipe_verified":False,"source_labels":dict(labels),"markets":markets,
+            "producer_hash_recipe_verified":False,"date_format_shapes":dict(shapes.most_common(30)),"source_labels":dict(labels),"markets":markets,
             "listing_membership_verified":False,"volume_basis_verified":False,"independent_date_verified":False,
             "historical_calendar_coverage_verified":False,"corporate_action_coverage_verified":False,
             "approved_training_rows":0,"approved_execution_rows":0,"approved_total_return_rows":0,

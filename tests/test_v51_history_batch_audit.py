@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from scripts.v51_history_batch_audit import audit,digest
+from scripts.v51_history_batch_audit import audit,digest,day
 
 D="2025-01-03"
 def row(**kw):
@@ -46,3 +46,29 @@ class V51Audit(unittest.TestCase):
             self.assertEqual(r["row_errors"]["OHLCV_RANGE"],1)
             self.assertEqual(r["markets"]["twse"]["unique_nonconflicting_candidates"],1)
             self.assertEqual(r["status"],"V51_DIAGNOSTIC_REVIEW_REQUIRED")
+
+    def test_legacy_roster_and_row_formats_preserve_original_hash(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root,1,[row(trade_date="2025-01-03 00:00:00")],selected={"twse":["20250103"],"tpex":[]})
+            write(root,2,[row(trade_date="114/1/3")],selected={"twse":["2025/01/03"],"tpex":[]})
+            r=audit(root,2)
+            self.assertEqual(r["status"],"V51_DIAGNOSTIC_COMPLETE")
+            self.assertEqual(r["counts"]["digest_matched_batches"],2)
+            self.assertEqual(r["markets"]["twse"]["unique_nonconflicting_candidates"],1)
+            self.assertEqual(r["date_format_shapes"]["roster:twse:########"],1)
+    def test_invalid_and_ambiguous_dates_block(self):
+        for raw in ("01/03/2025","2025-02-30","2025-01-03T13:30:00","2025-01-03T00:00:00Z","2020-01-03"):
+            with self.subTest(raw=raw):
+                with self.assertRaises(ValueError):
+                    day(raw)
+        with tempfile.TemporaryDirectory() as root:
+            write(root,1,[row()],selected={"twse":["20250103","2025-01-03"],"tpex":[]})
+            r=audit(root,1)
+            self.assertEqual(r["batch_errors"]["DUPLICATE_ROSTER_DATE"],1)
+    def test_unrecognized_roster_reports_shape_without_source_string(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root,1,[row()],selected={"twse":["unknown_private_label"],"tpex":[]})
+            r=audit(root,1)
+            self.assertEqual(r["batch_errors"]["DATE_FORMAT"],1)
+            self.assertEqual(r["date_format_shapes"]["row:####-##-##"],1)
+            self.assertNotIn("unknown_private_label",str(r))
