@@ -19,6 +19,17 @@ class Tables(HTMLParser):
         self.table = self.row = self.cell = None
         self.depth = 0
 
+    def finish_cell(self):
+        if self.cell is not None:
+            self.row.append(" ".join("".join(self.cell).split()))
+            self.cell = None
+
+    def finish_row(self):
+        if self.row is not None:
+            self.finish_cell()
+            self.table.append(tuple(self.row))
+            self.row = None
+
     def handle_starttag(self, tag, attrs):
         if tag == "table":
             self.depth += 1
@@ -27,13 +38,14 @@ class Tables(HTMLParser):
             else:
                 raise ValueError("nested table: manual review required")
         elif self.depth == 1 and tag == "tr":
-            if self.row is not None:
-                raise ValueError("unclosed row")
+            self.finish_row()
             self.row = []
         elif self.depth == 1 and tag in ("td", "th") and self.row is not None:
-            if self.cell is not None:
-                raise ValueError("unclosed cell")
+            # HTML permits td/th end tags to be omitted before another cell.
+            self.finish_cell()
             self.cell = []
+        elif self.depth == 1 and tag in ("thead", "tbody", "tfoot"):
+            self.finish_row()
         elif self.cell is not None and tag == "br":
             self.cell.append(" ")
 
@@ -43,16 +55,11 @@ class Tables(HTMLParser):
 
     def handle_endtag(self, tag):
         if self.depth == 1 and tag in ("td", "th") and self.cell is not None:
-            self.row.append(" ".join("".join(self.cell).split()))
-            self.cell = None
-        elif self.depth == 1 and tag == "tr" and self.row is not None:
-            if self.cell is not None:
-                raise ValueError("unclosed cell")
-            self.table.append(tuple(self.row))
-            self.row = None
+            self.finish_cell()
+        elif self.depth == 1 and tag in ("tr", "thead", "tbody", "tfoot"):
+            self.finish_row()
         elif tag == "table" and self.depth == 1:
-            if self.row is not None:
-                raise ValueError("unclosed row")
+            self.finish_row()
             self.tables.append(self.table)
             self.table = None
             self.depth = 0
@@ -115,8 +122,23 @@ def capture(out):
         json.dump(report, f, indent=2, ensure_ascii=False, allow_nan=False)
     return report
 
+def replay(source):
+    # Prior failed capture saved raw bytes but not a retrieval receipt.
+    # Do not invent the original observation time or promote source provenance.
+    with source.open("rb") as f:
+        raw = f.read(LIMIT + 1)
+    report = inspect(raw)
+    report.update({"http_requests": 0, "replayed_from_saved_bytes": True,
+                   "original_retrieval_receipt_verified": False,
+                   "observed_at_utc": None,
+                   "replayed_at_utc": dt.datetime.now(dt.timezone.utc).isoformat()})
+    return report
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--output", type=Path, required=True)
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--output", type=Path)
+    group.add_argument("--replay", type=Path)
     a = p.parse_args()
-    print(json.dumps(capture(a.output), indent=2, ensure_ascii=True, allow_nan=False))
+    report = replay(a.replay) if a.replay is not None else capture(a.output)
+    print(json.dumps(report, indent=2, ensure_ascii=True, allow_nan=False))
