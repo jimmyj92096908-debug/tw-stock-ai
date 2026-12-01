@@ -43,6 +43,30 @@ def snapshot(root,path,secret,calendar,manifest,prior_chip):
             "model_release":"BLOCKED","prospective_holdout_started":False,
             "source_independently_verified":False}
 
+def partial_snapshot(root,secret,calendar,manifest,prior_chip):
+    from scripts.v51_daily_partial_recovery import REPORT,verify_partial
+    path=root/REPORT
+    report=json.loads(read_bounded(path,LIMIT))
+    archive_path,_,records,_=verify_partial(root,path.with_suffix(""),secret,calendar,manifest,prior_chip,report)
+    raw=read_bounded(archive_path,MAX_STATE+100)
+    if hashlib.sha256(raw).hexdigest()!=report["archive_ciphertext_sha256"]:
+        raise ValueError("DASHBOARD_PARTIAL_ARCHIVE_DRIFT")
+    archive=open_state(raw,secret)
+    scores=archive["scores"]
+    cohort,_=selections(scores)
+    if (digest(scores)!=report["research_scores_sha256"]
+        or len(records)!=report["technical_rows"] or len(cohort)!=report["joined_rows"]
+        or sum(map(len,scores.values()))!=report["research_score_rows"]
+        or dict(Counter(m for m,s in cohort))!=report["joined_by_market"]):
+        raise ValueError("DASHBOARD_PARTIAL_SCORE_DRIFT")
+    return {"signal_date":SIGNAL,"chip_reference_date":LAG,
+            "counts":{"technical_rows":len(records),"joined_rows":len(cohort),
+                      "score_rows":sum(map(len,scores.values())),"next_chip_rows":None},
+            "joined_by_market":report["joined_by_market"],"scores":scores,
+            "partial_bundle":True,"research_only":True,"trade_authorized":False,
+            "model_release":"BLOCKED","prospective_holdout_started":False,
+            "source_independently_verified":False}
+
 CSS="""*{box-sizing:border-box}body{margin:0;background:#0d1729;color:#e4edf5;font:15px system-ui,sans-serif;line-height:1.6}
 main{max-width:1100px;margin:auto;padding:24px}header{border-bottom:1px solid #31435a;padding-bottom:18px}
 h1{font-size:26px;margin:0;color:#eff8ff}h2{font-size:19px}p{margin:8px 0}
@@ -65,13 +89,18 @@ def render(data=None):
         if (data.get("research_only") is not True or data.get("trade_authorized") is not False
             or data.get("model_release")!="BLOCKED" or data.get("prospective_holdout_started") is not False):
             raise ValueError("DASHBOARD_RELEASE_GUARD")
+        partial=data.get("partial_bundle",False)
+        if type(partial) is not bool or (data["counts"]["next_chip_rows"] is None)!=partial:
+            raise ValueError("DASHBOARD_PARTIAL_STATUS")
+        if partial:
+            parts.append('<div class="notice"><strong>部分完成：今日研究評分已驗證</strong><p>12月1日評分採用11月30日法人資料；12月1日法人續接尚未完成。未產生完整成果憑證，禁止下一交易日續接及正式績效結算。</p></div>')
         parts.append('<p>訊號日期：'+escape(data["signal_date"])+' · 法人參考日期：'+escape(data["chip_reference_date"])+'</p><div class="grid">')
         c=data["counts"]
         for title,n in (("技術因子",c["technical_rows"]),("雙模型共同母體",c["joined_rows"]),
                         ("研究評分筆數",c["score_rows"]),("次日法人因子",c["next_chip_rows"]),
                         ("上市評分",data["joined_by_market"].get("twse",0)),
                         ("上櫃評分",data["joined_by_market"].get("tpex",0))):
-            parts.append('<div class="tile">'+title+'<span class="value">'+str(int(n))+'</span></div>')
+            parts.append('<div class="tile">'+title+'<span class="value">'+('尚未取得' if n is None else str(int(n)))+'</span></div>')
         parts.append('</div><h2>雙模型研究排名</h2><p class="muted">依封存原始排名排列，非交易推薦。展開表格可查看完整名單。</p>')
         selections(data["scores"])
         for name,rows in data["scores"].items():
@@ -122,7 +151,9 @@ def serve(page):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--preview",action="store_true")
+    modes=p.add_mutually_exclusive_group()
+    modes.add_argument("--preview",action="store_true")
+    modes.add_argument("--partial-research",action="store_true")
     names=("root","calendar-supplement","vault","manifest","seed-report","chip-report","marker")
     for n in names:
         p.add_argument("--"+n,type=Path)
@@ -131,8 +162,15 @@ def main():
         if any(getattr(a,n.replace("-","_")) for n in names):
             p.error("Preview takes no private inputs")
         return serve(render())
-    if any(getattr(a,n.replace("-","_")) is None for n in names):
-        p.error("Authenticated dashboard requires all private inputs")
+    if any(getattr(a,n.replace("-","_")) is None for n in names[:-1]):
+        p.error("Authenticated dashboard requires private inputs")
+    if a.partial_research:
+        if a.marker is not None:
+            p.error("Partial mode cannot accept a completion marker")
+        if list(a.root.glob("v51-daily-complete-20261201-*.v51seed")):
+            p.error("Completion marker exists; use authenticated full mode")
+    elif a.marker is None:
+        p.error("Full dashboard requires completion marker")
     calendar=load_frozen_calendar(a.root,a.calendar_supplement)+[LAG]
     manifest=validate_manifest(json.loads(read_bounded(a.manifest,LIMIT)))
     proof=seed_report(a.seed_report)
@@ -145,7 +183,10 @@ def main():
         del key
     try:
         _,prior_chip=verify_states(a.root,secret,calendar,proof,report)
-        page=render(snapshot(a.root,a.marker,secret,calendar+[SIGNAL],manifest,prior_chip))
+        if a.partial_research:
+            page=render(partial_snapshot(a.root,secret,calendar,manifest,prior_chip))
+        else:
+            page=render(snapshot(a.root,a.marker,secret,calendar+[SIGNAL],manifest,prior_chip))
     finally:
         del secret
     serve(page)
