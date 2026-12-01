@@ -16,7 +16,15 @@ from scripts.v51_issuer_depth import load_frozen_calendar
 from scripts.v51_raw_factor_snapshot import FIELDS
 from scripts.v51_research_snapshot import enc
 from scripts.v51_issuer_3416_cash_capture import write_json
-from src.raw_factor_feature_bridge import FEATURE_NAMES
+# Legacy raw-price bridge schema only. Do not import the old executable
+# price pipeline: its src/build_adjusted_prices.py uses top-level imports.
+# The regression test parses its literal declaration without executing it.
+FEATURE_NAMES=(
+    "raw_ret5","raw_ret20","raw_ma20_gap","raw_ma55_gap",
+    "raw_rsi14_fraction","raw_atr14_fraction","raw_volume_vs_ma20",
+    "raw_smc_trend","raw_smc_bos_bullish","raw_smc_bos_bearish",
+    "raw_smc_choch_bullish","raw_smc_choch_bearish",
+)
 
 LEGACY_PIN="d3deb7e94fb96ac721a9c2bb2f5ead35d33597e322765d785bf51df9902642b0"
 FEATURE_ORDER=list(FIELDS)+["foreign_net20_over_stored_volume20","trust_net20_over_stored_volume20","dealer_net20_over_stored_volume20"]

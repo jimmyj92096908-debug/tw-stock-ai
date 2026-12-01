@@ -1,3 +1,5 @@
+import ast
+from pathlib import Path
 import unittest
 from scripts.v51_first_period_archive_audit import index,verify_chronology,source_url,verify_ranking,official_day
 from scripts.v51_mops_feature_bridge_audit import compare_technical,FEATURE_NAMES
@@ -40,3 +42,11 @@ class ArchiveBridgeTests(unittest.TestCase):
     def test_compare_no_common(self):
         with self.assertRaisesRegex(ValueError,"NO_COMMON"):
             compare_technical([],[])
+    def test_legacy_schema_literal_without_import(self):
+        source=Path(__file__).resolve().parents[1]/"src"/"raw_factor_feature_bridge.py"
+        tree=ast.parse(source.read_text(encoding="utf-8-sig"))
+        values=[ast.literal_eval(node.value) for node in tree.body
+                if isinstance(node,ast.Assign)
+                and any(isinstance(t,ast.Name) and t.id=="FEATURE_NAMES" for t in node.targets)]
+        self.assertEqual(values,[FEATURE_NAMES])
+        self.assertEqual(len(set(FEATURE_NAMES)),12)
