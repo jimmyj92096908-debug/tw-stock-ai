@@ -19,8 +19,24 @@ from scripts.v51_next_session_technical import (
     prior,validate_manifest,Extension,volume_ratio,digest,frozen_events,collect_expanded,
     reference,RAW_HASH,ADJ_HASH,TRANSITION_HASH,PAIR_COUNTS)
 from src.tpex_dated_bulk_canary import decimal_value
+import numpy as np
+from scripts.v51_next_session_inputs import (
+    Cohorts,roll_windows,normalized_rows,new_chip,scan,check_report,tpex_template,
+    filtered_body,BODY,COUNTS,read,DATES as CHIP_TAIL_DATES)
+from scripts.v51_next_session_technical import CHIP_PIN
+from scripts.v51_mops_daily_score import score_rows,MANIFEST
 
 FULL_URL="https://www.tpex.org.tw/web/stock/aftertrading/daily_close_quotes/stk_quote_result.php"
+FULL_MAX_BYTES=16*1024*1024
+TWSE_EXTENSION_PIN="ad209e59a5c022150ad181eb05d28b80f75f603ac44658250294096d537b2653"
+CHIP_FILE_PINS={
+    "twse":("0c8963c5b77f8bf1126927ab68ca3e5f0e43c674974a0f2af706384a0a7de0d8",
+            "388329e54a19b36c2cafbc060d687fda1bac25712b1b78f6aec01da807c9d6dc",1093),
+    "tpex":("7c92ce0e1a1e13f47fa34ff18a9d84c19f516b6324e0798b181cf8b8e13249b8",
+            "f717341aef897e70901361044b65d2bad717ff0100e71d12ad2b3697381b3142",755),
+}
+MIN_COVERAGE_NUM=9
+MIN_COVERAGE_DEN=10
 SCOPE="上櫃股票行情(含等價、零股、盤後、鉅額交易)"
 DATES=(SECOND,CHIP_DAY,SIGNAL)
 EXTRA={
@@ -69,7 +85,7 @@ def full_params(d):
     return {"d":f"{day.year-1911}/{day.month:02d}/{day.day:02d}","l":"zh-tw","o":"htm"}
 
 def parse_full(raw,d,*,minimum=500):
-    if not 0<len(raw)<=MAX_BYTES or d not in DATES:
+    if not 0<len(raw)<=FULL_MAX_BYTES or d not in DATES:
         raise ValueError("FULL_BYTES_OR_DATE")
     try:
         body=raw.decode("utf-8-sig")
@@ -156,29 +172,96 @@ def signal_bar(full,regular):
         return None
     return {**regular,"volume":full["volume"]}
 
+def bounded_full(chunks,limit=FULL_MAX_BYTES):
+    buf=bytearray()
+    for chunk in chunks:
+        if len(buf)+len(chunk)>limit:
+            raise ValueError("FULL_RESPONSE_LIMIT")
+        buf.extend(chunk)
+    if not buf:
+        raise ValueError("FULL_EMPTY_RESPONSE")
+    return bytes(buf)
+
 def fetch_full(d,dest):
     params=full_params(d)
-    raw=request(FULL_URL,params)
+    with requests.get(FULL_URL,params=params,headers={"Accept":"text/html","User-Agent":"TwStockResearch/1.0"},
+                      timeout=(10,45),stream=True,allow_redirects=False) as response:
+        if response.status_code!=200:
+            raise ValueError("HTTP_STATUS_"+str(response.status_code))
+        raw=bounded_full(response.iter_content(65536))
     path=dest/("tpex-full-"+d+".response.html")
     with path.open("xb") as f:
         f.write(raw)
     r={"date":d,"source":FULL_URL,"params":params,"raw_sha256":hashlib.sha256(raw).hexdigest(),
        "size":len(raw),"captured_at_utc":datetime.now(timezone.utc).isoformat()}
     write_json(dest/("tpex-full-"+d+".receipt.json"),r)
-    if read_bounded(path,MAX_BYTES)!=raw:
+    if read_bounded(path,FULL_MAX_BYTES)!=raw:
         raise ValueError("FULL_READBACK")
     return raw,r
+
+def chip_inputs(root,calendar,tail_report):
+    template=tpex_template(root)
+    rows,admitted=scan(root,template)
+    check_report(json.loads(read_bounded(tail_report,LIMIT)),rows)
+    inc=root/"v51-institutional-incremental"
+    for e in rows:
+        if e["market"]=="twse":
+            d=e["date"]
+            sha,_,obj=read(inc/("twse-"+d+".json.gz"),root)
+            if sha!=e["file_sha256"]:
+                raise ValueError("TAIL_FILE_DRIFT")
+            admitted["twse"][d],_=filtered_body(d,obj,BODY[d],COUNTS[d])
+    for m,(file_sha,body_sha,n) in CHIP_FILE_PINS.items():
+        sha,_,obj=read(inc/(m+"-"+CHIP_DAY+".json.gz"),root)
+        if sha!=file_sha or obj["sha256"]!=body_sha:
+            raise ValueError("CHIP_FILE_DRIFT")
+        body,counts=new_chip(m,obj,template)
+        if counts["ARITHMETIC_MATCH"]!=n:
+            raise ValueError("CHIP_COUNT_DRIFT")
+        admitted[m][CHIP_DAY]=body
+    return roll_windows(root,calendar,admitted)
+
+def join_features(technical,chip):
+    def keyed(rows,width,dated):
+        result={}
+        for row in rows:
+            if len(row)!=(4 if dated else 3):
+                raise ValueError("JOIN_ROW")
+            m,s=row[:2]
+            k=m,s
+            if (m not in MARKETS or not isinstance(s,str) or not re.fullmatch(r"[1-9][0-9]{3}",s)
+                or s in ("1589","1808") or k in result or (dated and row[2]!=SIGNAL)):
+                raise ValueError("JOIN_IDENTITY")
+            x=row[-1]
+            if len(x)!=width or not np.isfinite(np.asarray(x,dtype=float)).all():
+                raise ValueError("JOIN_VECTOR")
+            result[k]=[float(v) for v in x]
+        return result
+    t=keyed(technical,12,True)
+    c=keyed(chip,3,False)
+    joined=[(*k,t[k]+c[k]) for k in sorted(t.keys()&c.keys())]
+    if len({s for m,s,x in joined})!=len(joined):
+        raise ValueError("JOIN_CROSS_MARKET_DUPLICATE")
+    return joined
+
+def coverage_gate(rows,chip):
+    joined=Counter(m for m,s,x in rows)
+    eligible=Counter(m for m,s,x in chip)
+    # Conservative research-only threshold, not a production approval.
+    return (len(rows)>=10 and all(eligible[m]>=10 and
+        joined[m]*MIN_COVERAGE_DEN>=eligible[m]*MIN_COVERAGE_NUM for m in MARKETS))
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("root","calendar-supplement","vault","manifest","prior-report","first-report","resume-report","volume-report","output"):
         p.add_argument("--"+name,required=True,type=Path)
     p.add_argument("--retrieve-full-scope",action="store_true")
+    p.add_argument("--institutional-tail-report",type=Path)
     a=p.parse_args()
     if a.output.exists() or _is_reparse(a.root):
         raise ValueError("OUTPUT_ROOT")
     prior(json.loads(read_bounded(a.prior_report,LIMIT)))
-    validate_manifest(json.loads(read_bounded(a.manifest,LIMIT)))
+    manifest=validate_manifest(json.loads(read_bounded(a.manifest,LIMIT)))
     calendar=load_frozen_calendar(a.root,a.calendar_supplement)
     if calendar[-2:]!=[SECOND,CHIP_DAY]:
         raise ValueError("CALENDAR")
@@ -261,7 +344,10 @@ def main():
     tp={d:Counter() for d in (SECOND,CHIP_DAY)}
     previous={}
     acc=Extension(calendar,events,values,active,ratios,affected)
+    c=Cohorts(calendar) if a.institutional_tail_report else None
     def consume(row):
+        if c is not None:
+            c.price(row)
         m,s,d,sig=row
         k=m,s
         if k in prices:
@@ -291,6 +377,9 @@ def main():
         raise ValueError("ORIGINAL_FEATURE_PINS")
     if counts!={"EXACT_SHARES":914}:
         raise ValueError("TWSE_WITNESS_DRIFT")
+    tw=[r for r in acc.latest if r[0]=="twse"]
+    if len(tw)!=903 or digest(tw)!=TWSE_EXTENSION_PIN:
+        raise ValueError("TWSE_EXTENSION_DRIFT")
     result.update(status="HISTORICAL_FULL_SCOPE_TECHNICAL_REPLAY_COMPLETE",
                   original_feature_pins_verified=True,twse_same_date_volume_counts=counts,
                   tpex_full_scope_comparison_by_date=tp,
@@ -302,6 +391,31 @@ def main():
                   technical_extension_sha256=digest(acc.latest),
                   two_day_match_not_long_term_unit_certification=True,
                   technical_and_chip_join_not_run=True)
+    result["prior_twse_extension_pin_verified"]=True
+    result["full_html_byte_limit"]=FULL_MAX_BYTES
+    if c is not None:
+        sums,windows=chip_inputs(a.root,calendar,a.institutional_tail_report)
+        chip=normalized_rows(c,sums,prices)
+        if len(chip)!=1448 or Counter(r[0] for r in chip)!={"twse":912,"tpex":536} or digest(chip)!=CHIP_PIN:
+            raise ValueError("CHIP_REPLAY_DRIFT")
+        joined=join_features(acc.latest,chip)
+        counts=Counter(m for m,s,x in joined)
+        result.update(technical_and_chip_join_not_run=False,
+                      normalized_chip_pin_verified=True,normalized_chip_rows=len(chip),
+                      historical_joined_rows=len(joined),historical_joined_by_market=dict(counts),
+                      historical_joined_feature_sha256=digest(joined),
+                      research_minimum_coverage_per_market=0.9,
+                      historical_pooled_scoring_gate_passed=coverage_gate(joined,chip),
+                      historical_model_score_rows=0,manifest_sha256=MANIFEST,
+                      prospective_holdout_started=False,live_feature_parity_verified=False)
+        if coverage_gate(joined,chip):
+            scores=score_rows(manifest["models"],joined)
+            result.update(status="HISTORICAL_NEXT_SESSION_DUAL_MODEL_REPLAY_COMPLETE",
+                          historical_model_score_rows=sum(map(len,scores.values())),
+                          historical_scores_sha256=digest(scores),
+                          historical_pooled_scores_recomputed=True)
+        else:
+            result["status"]="HISTORICAL_NEXT_SESSION_PARTIAL_FEATURE_JOIN_COMPLETE"
     write_json(a.output,result)
     print(json.dumps(result,indent=2,allow_nan=False))
 
