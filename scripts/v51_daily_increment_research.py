@@ -229,6 +229,7 @@ def main():
     p.add_argument("--research-archive",type=Path)
     p.add_argument("--next-technical-seed",type=Path)
     p.add_argument("--next-chip-state",type=Path)
+    p.add_argument("--completion-marker",type=Path)
     p.add_argument("--retrieve-after-close",action="store_true")
     a=p.parse_args()
     if _is_reparse(a.root) or a.output.exists() or a.output.parent.resolve()!=a.root.resolve():
@@ -251,6 +252,13 @@ def main():
             p.error("Distinct next chip state requires both research archive and technical seed")
         check_new_path(a.next_chip_state)
         from scripts.v51_daily_queue_advance import retrieve,advance_queue,normalized_next
+    if a.completion_marker:
+        if (not a.next_chip_state or a.completion_marker.parent.resolve()!=a.root.resolve()
+            or a.completion_marker.resolve() in tuple(v.resolve() for v in
+                (a.research_archive,a.next_technical_seed,a.next_chip_state))):
+            p.error("Completion marker requires three distinct encrypted outputs")
+        check_new_path(a.completion_marker)
+        from scripts.v51_daily_bundle import complete
     proof=seed_report(a.seed_report)
     report=json.loads(read_bounded(a.chip_report,LIMIT))
     manifest=validate_manifest(json.loads(read_bounded(a.manifest,LIMIT)))
@@ -344,6 +352,14 @@ def main():
                                               next_chip_normalized_sha256=digest(next_chip),
                                               next_chip_daily_window_report=stats,
                                               next_chip_sessions=sessions)
+                                if a.completion_marker:
+                                    marker,marker_sha=complete(a.root,secret,calendar+[SIGNAL],manifest,chip,result,
+                                        a.research_archive,a.next_technical_seed,a.next_chip_state,a.completion_marker)
+                                    result.update(completion_marker_authenticated=True,
+                                                  completion_marker_file=a.completion_marker.name,
+                                                  completion_marker_sha256=marker_sha,
+                                                  completed_bundle_payload_sha256=digest(marker),
+                                                  status="DAILY_RESEARCH_BUNDLE_COMMITTED")
                             else:
                                 result["status"]="DAILY_RESEARCH_SCORES_ENCRYPTED_NEXT_CHIP_PARTIAL"
             else:
