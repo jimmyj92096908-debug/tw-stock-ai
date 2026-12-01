@@ -20,6 +20,7 @@ from scripts.v51_research_settlement import selections
 from scripts.v51_stock_detail import stock_details,render_stock
 from scripts.v51_dashboard_quotes import enrich
 from scripts.v51_portfolio import render_portfolio,parse_form,portfolio,MAX_BODY
+from scripts.v51_holdings_ledger import Ledger
 
 def snapshot(root,path,secret,calendar,manifest,prior_chip,*,with_details=False):
     records=[]
@@ -134,14 +135,20 @@ def render(data=None):
 def allowed(path,host,expected_host,token):
     return host==expected_host and compare_digest(path.encode("utf-8"),("/"+token).encode("utf-8"))
 
-def route_page(path,host,expected_host,token,page,data=None):
+def route_page(path,host,expected_host,token,page,data=None,ledger=None):
     base,sep,query=path.partition("?")
     if not allowed(base,host,expected_host,token):
         return None
     if not sep or not query:
         return page
     if query=="portfolio" and data is not None and data.get("stock_details"):
-        return render_portfolio(data,CSS)
+        return render_portfolio(data,CSS,ledger_enabled=ledger is not None)
+    if query=="portfolio-saved" and ledger is not None and data is not None and data.get("stock_details"):
+        try:
+            rows,version,_=ledger.latest()
+            return render_portfolio(data,CSS,result=portfolio(rows,data["stock_details"]) if rows else None,ledger_enabled=True,saved_version=version)
+        except (ValueError,OSError):
+            return render_portfolio(data,CSS,ledger_enabled=True,ledger_error=True)
     if len(query)!=10 or not query.startswith("stock=") or not query[6:].isascii() or not query[6:].isdigit():
         return None
     code=query[6:]
@@ -149,13 +156,13 @@ def route_page(path,host,expected_host,token,page,data=None):
         return None
     return render_stock(data,code,CSS)
 
-def handler(page,token,data=None):
+def handler(page,token,data=None,ledger=None):
     class LocalHandler(BaseHTTPRequestHandler):
         def log_message(self,*args):
             pass
         def do_GET(self):
             host="127.0.0.1:"+str(self.server.server_port)
-            body=route_page(self.path,self.headers.get("Host"),host,token,page,data)
+            body=route_page(self.path,self.headers.get("Host"),host,token,page,data,ledger)
             if body is None:
                 self.send_error(404)
                 return
@@ -173,7 +180,8 @@ def handler(page,token,data=None):
         def do_POST(self):
             host="127.0.0.1:"+str(self.server.server_port)
             base,sep,query=self.path.partition("?")
-            if (query!="portfolio" or not allowed(base,self.headers.get("Host"),host,token)
+            if (query not in ("portfolio","portfolio-save") or (query=="portfolio-save" and ledger is None)
+                or not allowed(base,self.headers.get("Host"),host,token)
                 or data is None or not data.get("stock_details")):
                 self.send_error(404)
                 return
@@ -196,14 +204,21 @@ def handler(page,token,data=None):
                 rows=parse_form(raw)
                 result=portfolio(rows,data["stock_details"])
             except (ValueError,UnicodeError,TimeoutError):
-                self.send_page(render_portfolio(data,CSS,error=True))
+                self.send_page(render_portfolio(data,CSS,error=True,ledger_enabled=ledger is not None))
                 return
-            self.send_page(render_portfolio(data,CSS,result=result))
+            version=None
+            if query=="portfolio-save":
+                try:
+                    version=ledger.save(rows)
+                except (ValueError,OSError):
+                    self.send_page(render_portfolio(data,CSS,result=result,ledger_enabled=True,ledger_error=True))
+                    return
+            self.send_page(render_portfolio(data,CSS,result=result,ledger_enabled=ledger is not None,saved_version=version))
     return LocalHandler
 
-def serve(page,data=None):
+def serve(page,data=None,ledger=None):
     token=secrets.token_urlsafe(32)
-    with HTTPServer(("127.0.0.1",0),handler(page,token,data)) as server:
+    with HTTPServer(("127.0.0.1",0),handler(page,token,data,ledger)) as server:
         url="http://127.0.0.1:"+str(server.server_port)+"/"+token
         # No token or private score rows printed in logs.
         if not webbrowser.open(url):
@@ -219,12 +234,13 @@ def main():
     modes=p.add_mutually_exclusive_group()
     modes.add_argument("--preview",action="store_true")
     modes.add_argument("--partial-research",action="store_true")
+    p.add_argument("--enable-holdings-ledger",action="store_true")
     names=("root","calendar-supplement","vault","manifest","seed-report","chip-report","marker")
     for n in names:
         p.add_argument("--"+n,type=Path)
     a=p.parse_args()
     if a.preview:
-        if any(getattr(a,n.replace("-","_")) for n in names):
+        if a.enable_holdings_ledger or any(getattr(a,n.replace("-","_")) for n in names):
             p.error("Preview takes no private inputs")
         return serve(render())
     if any(getattr(a,n.replace("-","_")) is None for n in names[:-1]):
@@ -253,9 +269,10 @@ def main():
         else:
             data=snapshot(a.root,a.marker,secret,calendar+[SIGNAL],manifest,prior_chip,with_details=True)
         page=render(data)
+        ledger=Ledger(a.root,secret) if a.enable_holdings_ledger else None
     finally:
         del secret
-    serve(page,data)
+    serve(page,data,ledger)
 
 if __name__=="__main__":
     main()

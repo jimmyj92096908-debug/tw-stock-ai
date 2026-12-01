@@ -85,16 +85,23 @@ def fmt(n,percent=False):
         return "—"
     return format(n*100,".2f")+"%" if percent else format(n,",.2f")
 
-def render_portfolio(data,css,*,result=None,error=False):
+def render_portfolio(data,css,*,result=None,error=False,ledger_enabled=False,saved_version=None,ledger_error=False):
     if (data.get("research_only") is not True or data.get("trade_authorized") is not False
         or data.get("model_release")!="BLOCKED" or data.get("prospective_holdout_started") is not False):
         raise ValueError("PORTFOLIO_RELEASE_GUARD")
     out=['<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>持股分析</title><style>',css,
          '</style></head><body><main><a href="?">返回研究中心</a><h1>持股損益與集中度</h1>',
          '<div class="notice">本機試算 · BLOCKED。行情基準日：'+escape(data["signal_date"])+
-         '。非即時報價。持股由您自行輸入，僅本次試算；不保存、不連接券商、不下單。</div>',
+         '。非即時報價。持股由您自行輸入，普通試算不保存、不連接券商、不下單。</div>',
          '<p>每行輸入「股票代號 股數 總取得成本（元，含您已計入的費用）」，最多100檔。股數非張數。同一股票先自行合併；不含現金、負債、已實現損益、未計入的股利或賣出費用。</p>',
-         '<form method="post" action="?portfolio" autocomplete="off"><label for="holdings">持股資料</label><p><textarea id="holdings" name="holdings" rows="7" maxlength="10000" required style="width:100%;font:inherit" spellcheck="false"></textarea></p><button type="submit">計算持股</button></form>']
+         '<form method="post" action="?portfolio" autocomplete="off"><label for="holdings">持股資料</label><p><textarea id="holdings" name="holdings" rows="7" maxlength="10000" required style="width:100%;font:inherit" spellcheck="false"></textarea></p><button type="submit">計算持股</button>'+
+         (' <button type="submit" formaction="?portfolio-save">加密儲存新版本</button>' if ledger_enabled else '')+'</form>']
+    if ledger_enabled:
+        out.append('<p><a href="?portfolio-saved">讀取最近加密持股</a> · 每次明確儲存建立新版本，不覆寫舊檔；請輸入完整持股清單。</p>')
+        if saved_version is not None:
+            out.append('<p>已讀取／儲存加密版本 '+str(saved_version)+'（0表示尚無檔案）。</p>')
+        if ledger_error:
+            out.append('<div class="notice">加密帳本讀取或儲存未確認成功。請檢查本機檔案，不要直接覆寫或重試。</div>')
     if error:
         out.append('<p class="notice">輸入無效：請檢查代號、正整數股數、正數總成本、重複股票或已排除股票。</p>')
     if result is not None:
