@@ -238,13 +238,16 @@ def main():
     modes.add_argument("--preview",action="store_true")
     modes.add_argument("--partial-research",action="store_true")
     p.add_argument("--enable-holdings-ledger",action="store_true")
-    p.add_argument("--with-fundamentals",action="store_true")
+    fm=p.add_mutually_exclusive_group()
+    fm.add_argument("--with-fundamentals",action="store_true")
+    fm.add_argument("--save-fundamentals-cache",action="store_true")
+    fm.add_argument("--use-fundamentals-cache",action="store_true")
     names=("root","calendar-supplement","vault","manifest","seed-report","chip-report","marker")
     for n in names:
         p.add_argument("--"+n,type=Path)
     a=p.parse_args()
     if a.preview:
-        if a.enable_holdings_ledger or a.with_fundamentals or any(getattr(a,n.replace("-","_")) for n in names):
+        if a.enable_holdings_ledger or a.with_fundamentals or a.save_fundamentals_cache or a.use_fundamentals_cache or any(getattr(a,n.replace("-","_")) for n in names):
             p.error("Preview takes no private inputs")
         return serve(render())
     if any(getattr(a,n.replace("-","_")) is None for n in names[:-1]):
@@ -272,21 +275,36 @@ def main():
             data=partial_snapshot(a.root,secret,calendar,manifest,prior_chip,with_details=True,with_quotes=True)
         else:
             data=snapshot(a.root,a.marker,secret,calendar+[SIGNAL],manifest,prior_chip,with_details=True)
-        if a.with_fundamentals:
-            from scripts.v51_dashboard_fundamentals import fetch,attach
+        if a.with_fundamentals or a.save_fundamentals_cache or a.use_fundamentals_cache:
+            from scripts.v51_dashboard_fundamentals import fetch_rows,assemble,attach
+            from scripts.v51_fundamental_cache import save,load,path_for
             import os
-            url=os.getenv("DATABASE_URL","")
-            if not url:
-                raise ValueError("FUNDAMENTAL_DATABASE_URL_REQUIRED")
+            details=data["stock_details"]
+            signal=data["signal_date"]
             try:
-                observed=fetch(url,data["stock_details"],data["signal_date"])
+                if a.use_fundamentals_cache:
+                    observed=load(a.root,secret,details,signal)
+                    mode="FUNDAMENTAL CACHE OFFLINE"
+                else:
+                    if a.save_fundamentals_cache and os.path.lexists(path_for(a.root,signal)):
+                        raise ValueError("FUNDAMENTAL_CACHE_EXISTS")
+                    url=os.getenv("DATABASE_URL","")
+                    if not url:
+                        raise ValueError("FUNDAMENTAL_DATABASE_URL_REQUIRED")
+                    try:
+                        rows=fetch_rows(url,details,signal)
+                    finally:
+                        del url
+                    if a.save_fundamentals_cache:
+                        observed=save(a.root,secret,details,signal,rows)
+                        mode="FUNDAMENTAL CACHE SEALED"
+                    else:
+                        observed=assemble(details,signal,rows)
+                        mode="FUNDAMENTAL READ ONLY"
                 attach(data,observed)
             except Exception:
-                # Do not echo a database connection string or row values.
-                raise RuntimeError("FUNDAMENTAL_READ_ONLY_IMPORT_BLOCKED") from None
-            finally:
-                del url
-            print("FUNDAMENTAL READ ONLY:",json.dumps(data["fundamental_coverage"],ensure_ascii=False),flush=True)
+                raise RuntimeError("FUNDAMENTAL_IMPORT_OR_CACHE_BLOCKED") from None
+            print(mode+":",json.dumps(data["fundamental_coverage"],ensure_ascii=False),flush=True)
         page=render(data)
         ledger=Ledger(a.root,secret) if a.enable_holdings_ledger else None
     finally:

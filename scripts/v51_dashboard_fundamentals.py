@@ -31,7 +31,7 @@ def sql(kind):
          AND period_end<=%s
     ) SELECT * FROM eligible WHERE latest=1 ORDER BY market,stock_id LIMIT 4001"""
 
-def fetch(url,details,signal):
+def fetch_rows(url,details,signal):
     if not url or not 1<=len(details)<=2500:
         raise ValueError("FUNDAMENTAL_INPUT")
     # Import only in explicitly enabled mode; no dependency for offline dashboard.
@@ -52,7 +52,10 @@ def fetch(url,details,signal):
                 for k in SCHEMAS:
                     cur.execute(sql(k),(sorted(details),stamp,stamp.date()))
                     out[k]=cur.fetchall()
-    return assemble(details,signal,out)
+    return out
+
+def fetch(url,details,signal):
+    return assemble(details,signal,fetch_rows(url,details,signal))
 
 def numeric(v):
     if v is None:
