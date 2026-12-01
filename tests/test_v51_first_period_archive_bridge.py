@@ -1,8 +1,10 @@
 import ast
+from types import SimpleNamespace
+import numpy as np
 from pathlib import Path
 import unittest
 from scripts.v51_first_period_archive_audit import index,verify_chronology,source_url,verify_ranking,official_day
-from scripts.v51_mops_feature_bridge_audit import compare_technical,FEATURE_NAMES
+from scripts.v51_mops_feature_bridge_audit import compare_technical,FEATURE_NAMES,LatestEligible,cutoff_diagnostics
 
 class ArchiveBridgeTests(unittest.TestCase):
     def test_duplicate_and_excluded(self):
@@ -50,3 +52,37 @@ class ArchiveBridgeTests(unittest.TestCase):
                 and any(isinstance(t,ast.Name) and t.id=="FEATURE_NAMES" for t in node.targets)]
         self.assertEqual(values,[FEATURE_NAMES])
         self.assertEqual(len(set(FEATURE_NAMES)),12)
+    def test_latest_eligible_not_calendar_end(self):
+        q=LatestEligible()
+        for i in range(10):
+            q.add(3,i)
+            q.add(1,i)
+            if i<4:
+                q.add(4,i)
+        self.assertEqual(q.selected({1:None,3:None}),(3,list(range(10))))
+        self.assertEqual(q.rows[4],list(range(4)))
+        with self.assertRaisesRegex(ValueError,"LATEST_ELIGIBLE_DRIFT"):
+            q.selected({4:None})
+    def test_latest_advances_only_at_minimum(self):
+        q=LatestEligible()
+        for i in range(10):
+            q.add(1,i)
+        for i in range(9):
+            q.add(2,i)
+        self.assertEqual(q.latest,1)
+        q.add(2,9)
+        self.assertEqual(q.selected({1:None,2:None}),(2,list(range(10))))
+        self.assertNotIn(1,q.rows)
+    def test_cutoff_missing_date_not_imputed(self):
+        dates=[f"day-{i:02}" for i in range(22)]
+        a=("twse","2330")
+        b=("tpex","6488")
+        bars={k:np.ones((22,3)) for k in (a,b)}
+        chips={a:np.full((22,3),np.nan),b:np.ones((22,3))}
+        join=SimpleNamespace(c=SimpleNamespace(calendar=dates,bars=bars),chips=chips)
+        result=cutoff_diagnostics(join,{"twse":set(dates)-{dates[10]},"tpex":set(dates)},
+                                  [(*a,[0]*12),(*b,[0]*12)])
+        self.assertEqual(result["twse"]["missing_daily_institutional_dates"],[dates[10]])
+        self.assertEqual(result["twse"]["technical_and_chip_intersection"],0)
+        self.assertEqual(result["tpex"]["technical_and_chip_intersection"],1)
+        self.assertEqual(result["twse"]["required_prior_20_sessions"],dates[1:21])

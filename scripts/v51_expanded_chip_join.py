@@ -133,21 +133,30 @@ class Join:
              "either_market_dates":len(self.dates["twse",lag]|self.dates["tpex",lag]),
              "keyed_feature_sha256":self.sha[lag].hexdigest()} for lag in (0,1)]}
 
-def run(root,calendar,key,*,on_lag1=None):
+def run(root,calendar,key,*,on_lag1=None,on_pair_audit=None,on_complete_audit=None):
     c=Cohorts(calendar)
     footer=verify(root/NAME,key,calendar,BASELINE,on_row=c.price)
     if footer["rows_sha256"]!=SNAPSHOT_HASH:
         raise ValueError("PINNED_PRICE")
     j=Join(c,on_lag1=on_lag1)
-    proof=merge(root,calendar,repairs(root),on_window=j.window)
+    extra=repairs(root)
+    proof=merge(root,calendar,extra,on_window=j.window)
     verify_expanded(proof)
     for m,p in PINS.items():
         if j.windows[m]["window_rows"]!=p[2]:
             raise ValueError("WINDOW_CALLBACK_DRIFT")
-    proof=reference_run(root,calendar,key,on_pair=j.pair)
+    def pair(raw,adj):
+        j.pair(raw,adj)
+        if on_pair_audit is not None:
+            on_pair_audit(raw,adj)
+    proof=reference_run(root,calendar,key,on_pair=pair)
     if dict(j.paired)!=PAIR_COUNTS or proof["paired_raw_vector_sha256"]!=RAW_HASH or proof["reference_scenario_vector_sha256"]!=ADJ_HASH or proof["applied_reference_sha256"]!=TRANSITION_HASH:
         raise ValueError("PINNED_TECHNICAL")
     out=j.report()
+    if on_complete_audit is not None:
+        from scripts.v51_institutional_gap_priority import date_sets
+        available=date_sets(root,calendar)
+        on_complete_audit(j,{m:available|set(extra[m]) for m in PINS})
     return {"status":"EXPANDED_DAILY_CHIP_JOIN_COMPLETE","reference_sha256":EXPECTED_HASH,**out,
             "previous_daily_join_rows":552921,"previous_daily_join_dates":444,
             "lag1_requires_exact_prior_reference_session":True,"lag1_not_historical_publication_proof":True,
