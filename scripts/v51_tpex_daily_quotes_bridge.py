@@ -22,8 +22,8 @@ def params(d):
         raise ValueError("DAILY_QUOTES_DATE_SCOPE")
     return {"date":d.replace("-","/"),"response":"json"}
 
-def select_table(raw,d):
-    if d not in DATES or not 0<len(raw)<=JSON_LIMIT:
+def select_table(raw,d,*,allowed_dates=DATES):
+    if d not in allowed_dates or not 0<len(raw)<=JSON_LIMIT:
         raise ValueError("DAILY_QUOTES_INPUT")
     obj=json.loads(raw.decode("utf-8-sig"))
     if not isinstance(obj,dict) or obj.get("stat")!="ok" or obj.get("date")!=d.replace("-",""):
@@ -46,8 +46,8 @@ def select_table(raw,d):
         raise ValueError("DAILY_QUOTES_ROW_WIDTH")
     return t
 
-def parse_full_json(raw,d):
-    t=select_table(raw,d)
+def parse_full_json(raw,d,*,allowed_dates=DATES):
+    t=select_table(raw,d,allowed_dates=allowed_dates)
     if d==SECOND and len(t["data"])!=13832:
         raise ValueError("DAILY_QUOTES_SECOND_ROW_PIN")
     # Reuse original numerical checks, but supply only the explicitly selected table.

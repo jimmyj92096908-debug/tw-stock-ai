@@ -221,7 +221,7 @@ def chip_inputs(root,calendar,tail_report):
         admitted[m][CHIP_DAY]=body
     return roll_windows(root,calendar,admitted)
 
-def join_features(technical,chip):
+def join_features(technical,chip,*,signal=SIGNAL):
     def keyed(rows,width,dated):
         result={}
         for row in rows:
@@ -230,7 +230,7 @@ def join_features(technical,chip):
             m,s=row[:2]
             k=m,s
             if (m not in MARKETS or not isinstance(s,str) or not re.fullmatch(r"[1-9][0-9]{3}",s)
-                or s in ("1589","1808") or k in result or (dated and row[2]!=SIGNAL)):
+                or s in ("1589","1808") or k in result or (dated and row[2]!=signal)):
                 raise ValueError("JOIN_IDENTITY")
             x=row[-1]
             if len(x)!=width or not np.isfinite(np.asarray(x,dtype=float)).all():

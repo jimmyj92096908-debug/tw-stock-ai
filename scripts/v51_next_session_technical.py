@@ -71,7 +71,7 @@ def parse_quote(m,raw):
         raise ValueError("QUOTE_COVERAGE")
     return out
 
-def parse_actions(m,k,raw):
+def parse_actions(m,k,raw,*,expected_day=DAY):
     obj=json.loads(raw.decode("utf-8-sig"))
     if not isinstance(obj,dict):
         raise ValueError("ACTION_SCHEMA")
@@ -86,7 +86,7 @@ def parse_actions(m,k,raw):
         if not re.fullmatch(r"[1-9][0-9]{3}",s) or s in EXCLUDED:
             continue
         d=_parse_official_event_date(choose(r,EX_DATES if k=="ex" else RED_DATES),market=m,kind=k,symbol=s)
-        if d!=DAY:
+        if d!=expected_day:
             raise ValueError("ACTION_OUTSIDE_DAY")
         found.add((m,s))
     return found,"PARSED_OBSERVED_EVENTS"
