@@ -12,7 +12,7 @@ from scripts.v51_next_lagged_chip import open_state,MAX_STATE
 from scripts.v51_full_scope_technical import join_features,coverage_gate
 from scripts.v51_mops_daily_score import digest,score_rows,MANIFEST
 
-def review(root,path,secret,calendar,manifest,prior_chip,*,parent_seed=SEED_PIN,parent_chip=STATE_PIN):
+def review(root,path,secret,calendar,manifest,prior_chip,*,parent_seed=SEED_PIN,parent_chip=STATE_PIN,on_verified_records=None):
     signal=calendar[-1]
     marker=read_marker(root,path,secret)
     records,chip,queue,seed_sha,chip_sha,marker_sha=load_prior(root,path,secret,calendar)
@@ -42,6 +42,8 @@ def review(root,path,secret,calendar,manifest,prior_chip,*,parent_seed=SEED_PIN,
             "score_rows":sum(map(len,scores.values())),"queue_rows":len(queue),"next_chip_rows":len(chip)}
     if counts!=marker["counts"] or read_marker(root,path,secret)!=marker:
         raise ValueError("REVIEW_COUNTS_OR_DRIFT")
+    if on_verified_records is not None:
+        on_verified_records(records)
     return {"status":"AUTHENTICATED_DAILY_RESEARCH_BUNDLE_REVIEW_PASS","signal_date":signal,
             "chip_reference_date":calendar[-2],"completion_marker_sha256":marker_sha,
             "technical_records_sha256":seed_sha,"next_chip_ciphertext_sha256":chip_sha,

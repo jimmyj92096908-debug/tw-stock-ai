@@ -17,9 +17,11 @@ from scripts.v51_daily_increment_research import (
 from scripts.v51_next_lagged_chip import open_state,MAX_STATE
 from scripts.v51_mops_daily_score import digest
 from scripts.v51_research_settlement import selections
+from scripts.v51_stock_detail import stock_details,render_stock
 
-def snapshot(root,path,secret,calendar,manifest,prior_chip):
-    health=review(root,path,secret,calendar,manifest,prior_chip)
+def snapshot(root,path,secret,calendar,manifest,prior_chip,*,with_details=False):
+    records=[]
+    health=review(root,path,secret,calendar,manifest,prior_chip,on_verified_records=records.extend if with_details else None)
     marker=read_marker(root,path,secret)
     meta=file_meta(root,path,MAX_STATE+100)
     if meta["sha256"]!=health["completion_marker_sha256"]:
@@ -37,13 +39,16 @@ def snapshot(root,path,secret,calendar,manifest,prior_chip):
         or read_marker(root,path,secret)!=marker
         or file_meta(root,path,MAX_STATE+100)!=meta):
         raise ValueError("DASHBOARD_SCORE_DRIFT")
-    return {"signal_date":health["signal_date"],"chip_reference_date":health["chip_reference_date"],
+    data={"signal_date":health["signal_date"],"chip_reference_date":health["chip_reference_date"],
             "counts":health["counts"],"joined_by_market":health["joined_by_market"],
             "scores":scores,"research_only":True,"trade_authorized":False,
             "model_release":"BLOCKED","prospective_holdout_started":False,
             "source_independently_verified":False}
+    if with_details:
+        data["stock_details"]=stock_details(records,archive["feature_rows"],scores,health["signal_date"])
+    return data
 
-def partial_snapshot(root,secret,calendar,manifest,prior_chip):
+def partial_snapshot(root,secret,calendar,manifest,prior_chip,*,with_details=False):
     from scripts.v51_daily_partial_recovery import REPORT,verify_partial
     path=root/REPORT
     report=json.loads(read_bounded(path,LIMIT))
@@ -59,13 +64,16 @@ def partial_snapshot(root,secret,calendar,manifest,prior_chip):
         or sum(map(len,scores.values()))!=report["research_score_rows"]
         or dict(Counter(m for m,s in cohort))!=report["joined_by_market"]):
         raise ValueError("DASHBOARD_PARTIAL_SCORE_DRIFT")
-    return {"signal_date":SIGNAL,"chip_reference_date":LAG,
+    data={"signal_date":SIGNAL,"chip_reference_date":LAG,
             "counts":{"technical_rows":len(records),"joined_rows":len(cohort),
                       "score_rows":sum(map(len,scores.values())),"next_chip_rows":None},
             "joined_by_market":report["joined_by_market"],"scores":scores,
             "partial_bundle":True,"research_only":True,"trade_authorized":False,
             "model_release":"BLOCKED","prospective_holdout_started":False,
             "source_independently_verified":False}
+    if with_details:
+        data["stock_details"]=stock_details(records,archive["feature_rows"],scores,SIGNAL)
+    return data
 
 CSS="""*{box-sizing:border-box}body{margin:0;background:#0d1729;color:#e4edf5;font:15px system-ui,sans-serif;line-height:1.6}
 main{max-width:1100px;margin:auto;padding:24px}header{border-bottom:1px solid #31435a;padding-bottom:18px}
@@ -75,7 +83,7 @@ h1{font-size:26px;margin:0;color:#eff8ff}h2{font-size:19px}p{margin:8px 0}
 .tile,details{background:#142239;border:1px solid #263b50;border-radius:12px;padding:16px}
 .value{font-size:25px;color:#77d9cf;font-weight:650;display:block}details{margin:16px 0}summary{cursor:pointer;font-weight:600}
 .scroll{overflow:auto;max-height:440px;margin-top:12px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;text-align:left}
-th,td{padding:8px;border-bottom:1px solid #283b50;white-space:nowrap}th{position:sticky;top:0;background:#142239}
+a{color:#77d9cf}form{margin:14px 0}input,button{font:inherit;padding:8px;border-radius:6px}th,td{padding:8px;border-bottom:1px solid #283b50;white-space:nowrap}th{position:sticky;top:0;background:#142239}
 @media(max-width:520px){main{padding:14px}h1{font-size:22px}.tile{padding:12px}}
 """
 
@@ -103,10 +111,15 @@ def render(data=None):
             parts.append('<div class="tile">'+title+'<span class="value">'+('尚未取得' if n is None else str(int(n)))+'</span></div>')
         parts.append('</div><h2>雙模型研究排名</h2><p class="muted">依封存原始排名排列，非交易推薦。展開表格可查看完整名單。</p>')
         selections(data["scores"])
+        if data.get("stock_details"):
+            parts.append('<form method="get"><label for="stock">股票代號查詢</label> <input id="stock" name="stock" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required> <button type="submit">查看個股</button></form>')
         for name,rows in data["scores"].items():
             parts.append('<details><summary>'+escape(name)+' · '+str(len(rows))+' 檔</summary><div class="scroll"><table><thead><tr><th>排名</th><th>市場</th><th>代號</th><th>研究評分</th><th>前20%</th></tr></thead><tbody>')
             for r in rows:
-                parts.append('<tr><td>'+str(r["rank"])+'</td><td>'+("上市" if r["market"]=="twse" else "上櫃")+'</td><td>'+escape(r["stock_id"])+'</td><td>'+format(r["research_score"],".8g")+'</td><td>'+("是" if r["top20pct"] else "—")+'</td></tr>')
+                code=escape(r["stock_id"])
+                if r["stock_id"] in data.get("stock_details",{}):
+                    code='<a href="?stock='+code+'">'+code+'</a>'
+                parts.append('<tr><td>'+str(r["rank"])+'</td><td>'+("上市" if r["market"]=="twse" else "上櫃")+'</td><td>'+code+'</td><td>'+format(r["research_score"],".8g")+'</td><td>'+("是" if r["top20pct"] else "—")+'</td></tr>')
             parts.append('</tbody></table></div></details>')
     parts.append('<h2>績效與風險</h2><p>20 交易日結算尚未完成。勝率、實際報酬、最大回撤、Sharpe ratio 與上漲機率均不提供虛構值。</p><p class="muted">原始來源、上市資格及公司行動完整性尚未獨立認證。僅限本機，不提供下單、資料庫更新或 LINE 推播。</p></main></body></html>')
     return "".join(parts).encode("utf-8")
@@ -114,31 +127,45 @@ def render(data=None):
 def allowed(path,host,expected_host,token):
     return host==expected_host and compare_digest(path.encode("utf-8"),("/"+token).encode("utf-8"))
 
-def handler(page,token):
+def route_page(path,host,expected_host,token,page,data=None):
+    base,sep,query=path.partition("?")
+    if not allowed(base,host,expected_host,token):
+        return None
+    if not sep or not query:
+        return page
+    if len(query)!=10 or not query.startswith("stock=") or not query[6:].isascii() or not query[6:].isdigit():
+        return None
+    code=query[6:]
+    if data is None or code not in data.get("stock_details",{}):
+        return None
+    return render_stock(data,code,CSS)
+
+def handler(page,token,data=None):
     class LocalHandler(BaseHTTPRequestHandler):
         def log_message(self,*args):
             pass
         def do_GET(self):
             host="127.0.0.1:"+str(self.server.server_port)
-            if not allowed(self.path,self.headers.get("Host"),host,token):
+            body=route_page(self.path,self.headers.get("Host"),host,token,page,data)
+            if body is None:
                 self.send_error(404)
                 return
             self.send_response(200)
             self.send_header("Content-Type","text/html; charset=utf-8")
-            self.send_header("Content-Length",str(len(page)))
+            self.send_header("Content-Length",str(len(body)))
             self.send_header("Cache-Control","no-store")
             self.send_header("Referrer-Policy","no-referrer")
             self.send_header("X-Content-Type-Options","nosniff")
-            self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
             self.end_headers()
-            self.wfile.write(page)
+            self.wfile.write(body)
         def do_POST(self):
             self.send_error(405)
     return LocalHandler
 
-def serve(page):
+def serve(page,data=None):
     token=secrets.token_urlsafe(32)
-    with HTTPServer(("127.0.0.1",0),handler(page,token)) as server:
+    with HTTPServer(("127.0.0.1",0),handler(page,token,data)) as server:
         url="http://127.0.0.1:"+str(server.server_port)+"/"+token
         # No token or private score rows printed in logs.
         if not webbrowser.open(url):
@@ -184,12 +211,13 @@ def main():
     try:
         _,prior_chip=verify_states(a.root,secret,calendar,proof,report)
         if a.partial_research:
-            page=render(partial_snapshot(a.root,secret,calendar,manifest,prior_chip))
+            data=partial_snapshot(a.root,secret,calendar,manifest,prior_chip,with_details=True)
         else:
-            page=render(snapshot(a.root,a.marker,secret,calendar+[SIGNAL],manifest,prior_chip))
+            data=snapshot(a.root,a.marker,secret,calendar+[SIGNAL],manifest,prior_chip,with_details=True)
+        page=render(data)
     finally:
         del secret
-    serve(page)
+    serve(page,data)
 
 if __name__=="__main__":
     main()
