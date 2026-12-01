@@ -81,7 +81,7 @@ class PairedPanel(Panel):
         return raw,corrected,{**meta,"overlay_join_counts":{str(h):EXPECTED[h] for h in EXPECTED},
                             "overlay_retained_counts":{str(h):retained[h] for h in EXPECTED}}
 
-def evaluate_pair(raw,corrected,calendar,start,end,h):
+def evaluate_pair(raw,corrected,calendar,start,end,h,*,risk_audit=False):
     models={"raw_price_training":fit(raw,start,h,COLS),
             "partial_cash_overlay_training":fit(corrected,start,h,COLS)}
     if len({v[-2:] for v in models.values()})!=1:
@@ -110,6 +110,10 @@ def evaluate_pair(raw,corrected,calendar,start,end,h):
                 r.update(raw_net=net(float(y[selected].mean()),10),
                          overlay_net=net(float(z[selected].mean()),10),
                          overlay_excess=float(z[selected].mean()-z.mean()))
+            if risk_audit:
+                r["exit_date"]=calendar[i+h]
+                r["overlay_gross"]=float(z[selected].mean()) if valid.all() else None
+                r["benchmark_overlay_gross"]=float(z.mean()) if valid.all() else None
             records[k].append(r)
     avg=lambda x:float(np.mean(x)) if x else None
     metrics={}
@@ -123,16 +127,25 @@ def evaluate_pair(raw,corrected,calendar,start,end,h):
     a,b=records.values()
     paired={v:avg([q[v]-p[v] for p,q in zip(a,b) if p[v] is not None and q[v] is not None])
             for v in ("raw_ic","overlay_ic","raw_net","overlay_net","overlay_excess")}
-    return {"horizon":h,"first_test_signal":calendar[start],"last_test_reference":calendar[end-1],
+    result={"horizon":h,"first_test_signal":calendar[start],"last_test_reference":calendar[end-1],
             "last_permitted_training_signal":calendar[start-h-1],
             "training_rows":models["raw_price_training"][-2],"training_dates":models["raw_price_training"][-1],
             "scheduled_windows":len(schedule),"models":metrics,"paired_overlay_training_minus_raw_training":paired}
+    if risk_audit:
+        from scripts.v51_mops_risk_audit import summarize
+        result["risk_diagnostics"]={k:summarize(rows,h) for k,rows in records.items()}
+        result["window_records"]=records
+    return result
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("root","calendar-supplement","vault","overlay-report","output"):
         p.add_argument("--"+name,required=True,type=Path)
+    p.add_argument("--risk-audit",action="store_true")
+    p.add_argument("--prior-result",type=Path)
     a=p.parse_args()
+    if a.risk_audit != (a.prior_result is not None):
+        p.error("risk audit and prior result must be supplied together")
     if a.output.exists():
         raise ValueError("output exists")
     calendar=load_frozen_calendar(a.root,a.calendar_supplement)
@@ -150,7 +163,7 @@ def main():
         start=next(i for i,d in enumerate(calendar) if d.startswith(year))
         end=max(i for i,d in enumerate(calendar) if d.startswith(year))+1
         for h in (5,20):
-            results.append({"year":year,**evaluate_pair(raw,corrected,calendar,start,end,h)})
+            results.append({"year":year,**evaluate_pair(raw,corrected,calendar,start,end,h,risk_audit=a.risk_audit)})
     report={"status":"PAIRED_PARTIAL_CASH_OVERLAY_RIDGE_RESEARCH_COMPLETE",**meta,
             "results":results,"model_fit_runs":8,"fixed_ridge_lambda":2,"training_label_clip":[-.5,.5],
             "identical_feature_and_prediction_cohorts":True,"mature_labels_only_for_training":True,
@@ -162,8 +175,18 @@ def main():
             "model_selected":False,"model_artifacts_persisted":0,"approved_training_rows":0,
             "approved_total_return_rows":0,"production_neon_writes":0,"line_messages_sent":0,"http_requests":0,
             "model_release":"BLOCKED"}
+    if a.risk_audit:
+        from scripts.v51_mops_risk_audit import verify_prior
+        prior=json.loads(read_bounded(a.prior_result,MAX_BINDING))
+        verify_prior(prior,report)
+        report.update(status="PAIRED_CASH_OVERLAY_RISK_DIAGNOSTIC_COMPLETE",
+                      prior_research_metrics_reproduced=True,
+                      risk_metrics_not_actual_portfolio=True,
+                      benchmark_is_same_prediction_cohort_not_market_index=True,
+                      missing_windows_not_imputed=True)
     write_json(a.output,report)
-    print(json.dumps(report,indent=2,allow_nan=False))
+    printable={**report,"results":[{k:v for k,v in r.items() if k!="window_records"} for r in results]}
+    print(json.dumps(printable,indent=2,allow_nan=False))
 
 if __name__=="__main__":
     main()
