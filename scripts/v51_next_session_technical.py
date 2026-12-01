@@ -175,12 +175,74 @@ def capture(dest,stem,source,params,fetcher):
         raise ValueError("SOURCE_READBACK")
     return raw,rec
 
+TP_PINS={
+    "quote":("e2108f7c81432671ebdc43e0ce18184b1c41d525d79a0e4549a2b00fce7231a7",145668,"2026-12-01T03:20:31.832545+00:00","PARSED_DATED_QUOTE",None),
+    "ex":("a524ef020cc8786f90de2d34c7439c8305153e6062293e8138c25cdb80ce47b7",501,"2026-12-01T03:21:22.598254+00:00","PARSED_OBSERVED_EVENTS",0),
+    "reduction":("fee066ed4b7c3dde53fc39e72e2de7d8f461d7f663cba0dd9d651a0f79533df9",1072,"2026-12-01T03:21:29.094278+00:00","PARSED_OBSERVED_EVENTS",1),
+}
+
+def error_code(e):
+    if isinstance(e,requests.RequestException):
+        return type(e).__name__
+    code=str(e)
+    return code if re.fullmatch(r"[A-Z][A-Z0-9_]{1,79}",code) else type(e).__name__
+
+def resume_records(path):
+    if _is_reparse(path) or _is_reparse(path.with_suffix("")):
+        raise ValueError("RESUME_PATH")
+    report=json.loads(read_bounded(path,LIMIT))
+    if (report.get("status")!="TECHNICAL_EXTENSION_SOURCE_REVIEW_PARTIAL"
+        or report.get("signal_date")!=SIGNAL or report.get("volume_witness_date")!=CHIP_DAY
+        or report.get("http_request_attempts")!=6 or report.get("model_release")!="BLOCKED"):
+        raise ValueError("RESUME_REPORT")
+    rows=report["source_receipts"]
+    by={(r["market"],r["kind"]):r for r in rows}
+    if len(rows)!=6 or set(by)!={(m,k) for m in MARKETS for k in TP_PINS}:
+        raise ValueError("RESUME_ROSTER")
+    if any(by["twse",k]["status"]!="BLOCKED" for k in TP_PINS):
+        raise ValueError("RESUME_TWSE_STATUS")
+    result={}
+    for k,(sha,size,stamp,status,n) in TP_PINS.items():
+        r=by["tpex",k]
+        if (r.get("raw_sha256"),r.get("size"),r.get("captured_at_utc"),r.get("status"),r.get("observed_affected_stocks"))!=(sha,size,stamp,status,n):
+            raise ValueError("RESUME_TPEX_PIN")
+        result[k]=r
+    return result
+
+def replay_saved(folder,record,source,params):
+    stem=record["market"]+"-"+record["kind"]
+    rp=folder/(stem+".receipt.json")
+    bp=folder/(stem+".response.json")
+    if _is_reparse(folder) or _is_reparse(rp) or _is_reparse(bp):
+        raise ValueError("RECEIPT_PATH")
+    expected={k:record[k] for k in ("source","params","raw_sha256","size","captured_at_utc")}
+    if expected["source"]!=source or expected["params"]!=params or json.loads(read_bounded(rp,16384))!=expected:
+        raise ValueError("RESUME_RECEIPT")
+    raw=read_bounded(bp,MAX_BYTES)
+    if len(raw)!=expected["size"] or hashlib.sha256(raw).hexdigest()!=expected["raw_sha256"]:
+        raise ValueError("RESUME_BYTES")
+    return raw,expected
+
+def eligible_markets(records):
+    result=[]
+    for m in MARKETS:
+        rows=[r for r in records if r["market"]==m]
+        if len(rows)==3 and {r["kind"] for r in rows}==set(TP_PINS) and all(
+            r["status"]==("PARSED_DATED_QUOTE" if r["kind"]=="quote" else "PARSED_OBSERVED_EVENTS")
+            or (r["kind"]!="quote" and r["status"]=="EXACT_NO_MATCH_NOT_COVERAGE") for r in rows):
+            result.append(m)
+    return result
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("root","calendar-supplement","vault","manifest","prior-report","output"):
         p.add_argument("--"+name,required=True,type=Path)
-    p.add_argument("--retrieve-witnesses",action="store_true",required=True)
+    p.add_argument("--retrieve-witnesses",action="store_true")
+    p.add_argument("--resume-source-report",type=Path)
+    p.add_argument("--retry-twse",action="store_true")
     a=p.parse_args()
+    if bool(a.resume_source_report)==bool(a.retrieve_witnesses) or (a.retry_twse and not a.resume_source_report):
+        p.error("Choose fresh retrieval or pinned source resume; retry only with resume")
     if a.output.exists() or _is_reparse(a.root):
         raise ValueError("OUTPUT_ROOT")
     prior(json.loads(read_bounded(a.prior_report,LIMIT)))
@@ -208,13 +270,26 @@ def main():
     for m in MARKETS:
         for k in ("ex","reduction"):
             jobs.append((m,k,SOURCES[m,k],parameters(m,DAY,DAY),lambda m=m,k=k:fetch(m,k,DAY,DAY)))
+    saved=resume_records(a.resume_source_report) if a.resume_source_report else {}
+    result["reused_source_receipts"]=0
+    result["source_resume_mode"]=bool(saved)
+    stop_twse=False
     for m,k,url,params,fn in jobs:
-        if result["http_request_attempts"]:
-            time.sleep(5)
-        result["http_request_attempts"]+=1
         record={"market":m,"kind":k}
         try:
-            raw,rec=capture(dest,m+"-"+k,url,params,fn)
+            if saved and m=="tpex":
+                raw,rec=replay_saved(a.resume_source_report.with_suffix(""),saved[k],url,params)
+                result["reused_source_receipts"]+=1
+                record["reused_saved_bytes"]=True
+            elif saved and (not a.retry_twse or stop_twse):
+                record.update(status="BLOCKED",error_code="RETRY_NOT_REQUESTED_OR_STOPPED")
+                result["source_receipts"].append(record)
+                continue
+            else:
+                if result["http_request_attempts"]:
+                    time.sleep(20 if saved else 5)
+                result["http_request_attempts"]+=1
+                raw,rec=capture(dest,m+"-"+k,url,params,fn)
             record.update(rec)
             if k=="quote":
                 quotes.update(parse_quote(m,raw))
@@ -224,14 +299,22 @@ def main():
                 affected.update(found)
                 record.update(status=st,observed_affected_stocks=len(found))
         except (ValueError,TypeError,KeyError,OSError,ArithmeticError,requests.RequestException) as e:
-            record.update(status="BLOCKED",error_type=type(e).__name__)
+            record.update(status="BLOCKED",error_type=type(e).__name__,error_code=error_code(e))
+            if saved and m=="twse":
+                stop_twse=True
+            if saved and m=="tpex":
+                raise
         result["source_receipts"].append(record)
         print(m,k,record["status"],flush=True)
+    admitted_markets=eligible_markets(result["source_receipts"])
+    result["eligible_source_markets"]=admitted_markets
+    result["pooled_dual_market_scoring_allowed"]=False
     write_json(dest/"source-stage-report.json",result)
-    if any(r["status"]=="BLOCKED" for r in result["source_receipts"]):
+    if not admitted_markets:
         write_json(a.output,result)
         print(json.dumps(result,indent=2,allow_nan=False))
         return
+    prices={k:v for k,v in prices.items() if k[0] in admitted_markets}
     events,_=frozen_events(a.root,calendar)
     values=defaultdict(set)
     def receive(e,row):
@@ -265,10 +348,11 @@ def main():
         or acc.factor_sha.hexdigest()!=ADJ_HASH or acc.sha.hexdigest()!=TRANSITION_HASH
         or {m:acc.stats[m]["paired_vectors"] for m in MARKETS}!=PAIR_COUNTS):
         raise ValueError("ORIGINAL_FEATURE_PINS")
-    result.update(status="HISTORICAL_TECHNICAL_EXTENSION_WITNESS_REVIEW_COMPLETE",
+    result.update(status="HISTORICAL_TECHNICAL_EXTENSION_WITNESS_REVIEW_COMPLETE" if len(admitted_markets)==2 else "HISTORICAL_PARTIAL_MARKET_TECHNICAL_EXTENSION_COMPLETE",
                   original_feature_pins_verified=True,volume_comparison_by_market=counts,
                   observed_affected_stocks=len(affected),extension_by_market=acc.extension_counts,
-                  technical_extension_rows=len(acc.latest),technical_extension_sha256=digest(acc.latest),
+                  technical_extension_rows=len(acc.latest),technical_extension_by_market=dict(Counter(r[0] for r in acc.latest)),
+                  technical_extension_sha256=digest(acc.latest),
                   same_day_ratio_is_research_assumption=True,technical_and_chip_join_not_run=True)
     write_json(a.output,result)
     print(json.dumps(result,indent=2,allow_nan=False))
