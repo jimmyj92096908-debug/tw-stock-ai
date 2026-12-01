@@ -37,11 +37,11 @@ QUEUE_PIN="0e3959ab5e70319566715024c5f65d2990193aa5c81d705826c01613764f6e65"
 BODY_PINS={"twse":"f1dc82990e3050fe095afdb41cd53ad6933b33f0b451d88463810583da7d20ce",
            "tpex":"c85f815e42349e6432c524eca8375c5baec7bc12344e708c5d3e409a6924c078"}
 
-def time_gate(now):
+def time_gate(now,*,signal=SIGNAL):
     if now.utcoffset() is None:
         raise ValueError("CLOCK_TIMEZONE")
     local=now.astimezone(TW)
-    return local.date()==DAY and local.time()>=clock(15,30)
+    return local.date()==date.fromisoformat(signal) and local.time()>=clock(15,30)
 
 def verify_chip_report(r):
     expected={"status":"NEXT_LAGGED_CHIP_STATE_RESEARCH_COMPLETE","chip_reference_date":LAG,
@@ -83,20 +83,22 @@ def decode_chip(root,secret,report,calendar,*,with_queue=False):
         raise ValueError("DAILY_QUEUE_DRIFT")
     return (chip,sums,queue) if with_queue else (chip,sums)
 
-def quote_jobs():
+def quote_jobs(*,signal=SIGNAL):
+    day=date.fromisoformat(signal)
     return [
-        ("twse","quote",TWSE_URL,{"date":"20261201","type":"ALLBUT0999","response":"json"}),
-        ("tpex","regular",ENDPOINT,{"date":"2026/12/01","type":"EW","response":"json"}),
-        ("tpex","full",CANDIDATE,{"date":"2026/12/01","response":"json"}),
-        *[(m,k,SOURCES[m,k],parameters(m,DAY,DAY)) for m in MARKETS for k in ("ex","reduction")]]
+        ("twse","quote",TWSE_URL,{"date":day.strftime("%Y%m%d"),"type":"ALLBUT0999","response":"json"}),
+        ("tpex","regular",ENDPOINT,{"date":day.strftime("%Y/%m/%d"),"type":"EW","response":"json"}),
+        ("tpex","full",CANDIDATE,{"date":day.strftime("%Y/%m/%d"),"response":"json"}),
+        *[(m,k,SOURCES[m,k],parameters(m,day,day)) for m in MARKETS for k in ("ex","reduction")]]
 
-def parse_price(m,k,raw):
+def parse_price(m,k,raw,*,signal=SIGNAL):
+    day=date.fromisoformat(signal)
     if k=="full":
-        return parse_full_json(raw,SIGNAL,allowed_dates=(SIGNAL,))
+        return parse_full_json(raw,signal,allowed_dates=(signal,))
     obj=json.loads(raw.decode("utf-8-sig"))
-    if official_day(obj)!=SIGNAL:
+    if official_day(obj)!=signal:
         raise ValueError("DAILY_QUOTE_DATE")
-    rows=_parse_twse(obj,DAY) if m=="twse" else parse_day(obj,DAY,include_bars=True)["bars"]
+    rows=_parse_twse(obj,day) if m=="twse" else parse_day(obj,day,include_bars=True)["bars"]
     out={}
     for b in rows:
         key=m,b["stock_id"]
@@ -109,25 +111,25 @@ def parse_price(m,k,raw):
         raise ValueError("DAILY_QUOTE_COVERAGE")
     return out
 
-def advance(record,bar,calendar,*,with_state=False):
+def advance(record,bar,calendar,*,with_state=False,signal=SIGNAL,lag=LAG):
     k=record["market"],record["stock_id"]
-    if (bar["market"],bar["stock_id"])!=k or calendar[-1]!=LAG:
+    if (bar["market"],bar["stock_id"])!=k or calendar[-1]!=lag or signal<=lag:
         raise ValueError("DAILY_ADVANCE_IDENTITY")
-    adjusted=unpack(record,calendar)
+    adjusted=unpack(record,calendar,expected_signal=lag)
     scale=Fraction(int(record["scale"][0]),int(record["scale"][1]))
     new=extended_bar(bar,1,scale)
-    new["trade_date"]=SIGNAL
+    new["trade_date"]=signal
     last=None
     for last in vectors(adjusted+[new]):
         pass
-    if last is None or last[:3]!=[*k,SIGNAL]:
+    if last is None or last[:3]!=[*k,signal]:
         raise ValueError("DAILY_VECTOR_UNAVAILABLE")
     if not with_state:
         return last
     o,_,_,c=scaled_prices(bar)
-    raw20=record["raw20"][1:]+[[SIGNAL,o,c,new["volume"]]]
+    raw20=record["raw20"][1:]+[[signal,o,c,new["volume"]]]
     state=compact(*k,scale,adjusted+[new],raw20,last)
-    unpack(state,calendar+[SIGNAL],expected_signal=SIGNAL)
+    unpack(state,calendar+[signal],expected_signal=signal)
     return last,state
 
 def pack_state(state):
@@ -136,9 +138,10 @@ def pack_state(state):
         raise ValueError("DAILY_SEED_RECORD_LIMIT")
     return gzip.compress(raw,compresslevel=6,mtime=0)
 
-def next_proof(technical,joined,scores,receipts):
-    return {"signal_date":SIGNAL,"parent_seed_records_sha256":SEED_PIN,
-            "parent_chip_ciphertext_sha256":STATE_PIN,"manifest_sha256":MANIFEST,
+def next_proof(technical,joined,scores,receipts,*,signal=SIGNAL,parent_seed=SEED_PIN,parent_chip=STATE_PIN,parent_marker=None):
+    return {"signal_date":signal,"parent_seed_records_sha256":parent_seed,
+            "parent_chip_ciphertext_sha256":parent_chip,"manifest_sha256":MANIFEST,
+            **({"parent_completion_marker_sha256":parent_marker} if parent_marker else {}),
             "technical_extension_rows":len(technical),"technical_extension_sha256":digest(technical),
             "joined_feature_sha256":digest(joined),"research_scores_sha256":digest(scores),
             "source_receipts_sha256":digest(receipts),"research_only":True}
@@ -161,24 +164,25 @@ def verify_states(root,secret,calendar,proof,chip_report,*,with_queue=False):
         raise ValueError("DAILY_STATE_PARITY")
     return (records,chip,queue) if with_queue else (records,chip)
 
-def run_sources(dest,result):
+def run_sources(dest,result,*,signal=SIGNAL):
+    day=date.fromisoformat(signal)
     prices={}
     affected=set()
-    for m,k,url,params in quote_jobs():
+    for m,k,url,params in quote_jobs(signal=signal):
         if result["http_request_attempts"]:
             time.sleep(20)
-        if not time_gate(datetime.now(timezone.utc)):
+        if not time_gate(datetime.now(timezone.utc),signal=signal):
             raise ValueError("DAILY_TIME_WINDOW_CLOSED")
-        rec={"market":m,"kind":k,"date":SIGNAL}
+        rec={"market":m,"kind":k,"date":signal}
         result["http_request_attempts"]+=1
         try:
             raw,r=capture(dest,m+"-"+k,url,params,lambda:request(url,params))
             rec.update(r)
             if k in ("quote","regular","full"):
-                prices[m,k]=parse_price(m,k,raw)
+                prices[m,k]=parse_price(m,k,raw,signal=signal)
                 rec.update(status="PARSED_DATED_QUOTE",rows=len(prices[m,k]))
             else:
-                found,status=parse_actions(m,k,raw,expected_day=DAY)
+                found,status=parse_actions(m,k,raw,expected_day=day)
                 affected.update(found)
                 rec.update(status=status,observed_affected_stocks=len(found))
         except (ValueError,KeyError,TypeError,OSError,ArithmeticError,requests.RequestException) as e:
@@ -187,7 +191,7 @@ def run_sources(dest,result):
         print(m,k,rec["status"],rec.get("error_code",""),flush=True)
     return prices,affected
 
-def build_rows(records,prices,affected,calendar,*,packed=None):
+def build_rows(records,prices,affected,calendar,*,packed=None,signal=SIGNAL,lag=LAG):
     technical=[]
     packed_size=0
     counts={m:Counter() for m in MARKETS}
@@ -205,7 +209,7 @@ def build_rows(records,prices,affected,calendar,*,packed=None):
             c["missing_or_scope_mismatch"]+=1
             continue
         try:
-            value=advance(r,bar,calendar,with_state=packed is not None)
+            value=advance(r,bar,calendar,with_state=packed is not None,signal=signal,lag=lag)
         except (ValueError,ArithmeticError):
             c["technical_extension_blocked"]+=1
             continue
@@ -224,8 +228,14 @@ def build_rows(records,prices,affected,calendar,*,packed=None):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for n in ("root","calendar-supplement","vault","seed-report","chip-report","manifest","output"):
+    for n in ("root","calendar-supplement","vault","manifest","output"):
         p.add_argument("--"+n,required=True,type=Path)
+    p.add_argument("--seed-report",type=Path)
+    p.add_argument("--chip-report",type=Path)
+    p.add_argument("--signal-date",default=SIGNAL)
+    p.add_argument("--session-tail",type=Path)
+    p.add_argument("--session-tail-sha256")
+    p.add_argument("--prior-marker",type=Path)
     p.add_argument("--research-archive",type=Path)
     p.add_argument("--next-technical-seed",type=Path)
     p.add_argument("--next-chip-state",type=Path)
@@ -259,11 +269,29 @@ def main():
             p.error("Completion marker requires three distinct encrypted outputs")
         check_new_path(a.completion_marker)
         from scripts.v51_daily_bundle import complete
-    proof=seed_report(a.seed_report)
-    report=json.loads(read_bounded(a.chip_report,LIMIT))
+    from scripts.v51_session_resume import session_calendar,load_prior
+    signal=a.signal_date
+    base_calendar=load_frozen_calendar(a.root,a.calendar_supplement)+[LAG]
+    if signal==SIGNAL:
+        if not a.seed_report or not a.chip_report or a.prior_marker or a.session_tail or a.session_tail_sha256:
+            p.error("Bootstrap requires the two original pinned reports")
+        proof=seed_report(a.seed_report)
+        report=json.loads(read_bounded(a.chip_report,LIMIT))
+        calendar=base_calendar
+    else:
+        if (not a.prior_marker or not a.session_tail or not a.session_tail_sha256
+            or a.seed_report or a.chip_report or (a.retrieve_after_close and not a.completion_marker)):
+            p.error("Later sessions require explicit calendar tail, digest, prior marker and complete outputs for retrieval")
+        tail_raw=read_bounded(a.session_tail,LIMIT)
+        if hashlib.sha256(tail_raw).hexdigest()!=a.session_tail_sha256:
+            raise ValueError("SESSION_TAIL_HASH")
+        calendar=session_calendar(base_calendar,json.loads(tail_raw),signal)
+    lag=calendar[-1]
     manifest=validate_manifest(json.loads(read_bounded(a.manifest,LIMIT)))
-    calendar=load_frozen_calendar(a.root,a.calendar_supplement)+[LAG]
-    result={"status":"DAILY_RESEARCH_PREFLIGHT_ONLY","signal_date":SIGNAL,"chip_reference_date":LAG,
+    parent_seed,parent_chip,parent_marker=SEED_PIN,STATE_PIN,None
+    gate=lambda now:time_gate(now,signal=signal)
+    result={"status":"DAILY_RESEARCH_PREFLIGHT_ONLY","signal_date":signal,"chip_reference_date":lag,
+            "owner_calendar_tail_sha256":a.session_tail_sha256,"session_calendar_independently_verified":False,
             "manifest_sha256":MANIFEST,"model_release":"BLOCKED","new_predictions_issued":0,
             "trade_authorized":False,"prospective_holdout_started":False,"local_time_not_independently_attested":True,
             "historical_price_snapshot_read":False,"current_listing_roster_verified":False,
@@ -277,31 +305,35 @@ def main():
     finally:
         del key
     try:
-        records,chip,queue=verify_states(a.root,secret,calendar,proof,report,with_queue=True)
+        if signal==SIGNAL:
+            records,chip,queue=verify_states(a.root,secret,calendar,proof,report,with_queue=True)
+        else:
+            records,chip,queue,parent_seed,parent_chip,parent_marker=load_prior(a.root,a.prior_marker,secret,calendar)
+            result.update(prior_marker_authenticated=True,prior_marker_sha256=parent_marker)
         result.update(technical_seed_authenticated=True,chip_state_authenticated=True,
                       normalized_chip_reproduced=True,seed_rows=len(records),normalized_chip_rows=len(chip),
-                      local_after_close_gate_passed=time_gate(datetime.now(timezone.utc)))
+                      local_after_close_gate_passed=gate(datetime.now(timezone.utc)))
         if a.retrieve_after_close and result["local_after_close_gate_passed"]:
             dest=a.output.with_suffix("")
             dest.mkdir(exist_ok=False)
-            prices,affected=run_sources(dest,result)
+            prices,affected=run_sources(dest,result,signal=signal)
             write_json(dest/"source-stage-report.json",result)
             if len(result["source_receipts"])==7 and all(r["status"]!="BLOCKED" for r in result["source_receipts"]):
                 packed=[] if a.next_technical_seed else None
-                technical,counts=build_rows(records,prices,affected,calendar,packed=packed)
-                joined=join_features(technical,chip,signal=SIGNAL)
+                technical,counts=build_rows(records,prices,affected,calendar,packed=packed,signal=signal,lag=lag)
+                joined=join_features(technical,chip,signal=signal)
                 passed=coverage_gate(joined,chip)
                 result.update(status="DAILY_RESEARCH_FEATURES_REVIEW_COMPLETE",
                               technical_rows=len(technical),technical_by_market=dict(Counter(r[0] for r in technical)),
                               extension_counts=counts,joined_rows=len(joined),joined_by_market=dict(Counter(r[0] for r in joined)),
                               technical_sha256=digest(technical),joined_sha256=digest(joined),
                               research_coverage_gate_passed=passed,research_score_rows=0)
-                if passed and time_gate(datetime.now(timezone.utc)):
+                if passed and gate(datetime.now(timezone.utc)):
                     scores=score_rows(manifest["models"],joined)
-                    payload={"archive_type":"LOCAL_DATED_RESEARCH_SCORES_UNAPPROVED","signal_date":SIGNAL,
-                             "chip_reference_date":LAG,"local_archived_utc":datetime.now(timezone.utc).isoformat(),
-                             "manifest_sha256":MANIFEST,"technical_seed_records_sha256":SEED_PIN,
-                             "chip_ciphertext_sha256":STATE_PIN,"source_receipts":result["source_receipts"],
+                    payload={"archive_type":"LOCAL_DATED_RESEARCH_SCORES_UNAPPROVED","signal_date":signal,
+                             "chip_reference_date":lag,"local_archived_utc":datetime.now(timezone.utc).isoformat(),
+                             "manifest_sha256":MANIFEST,"technical_seed_records_sha256":parent_seed,
+                             "chip_ciphertext_sha256":parent_chip,"source_receipts":result["source_receipts"],
                              "feature_rows":[list(r) for r in joined],"scores":scores,
                              "trade_authorized":False,"prospective_holdout_started":False}
                     sha=seal(a.research_archive,secret,payload)
@@ -310,10 +342,10 @@ def main():
                                   archive_ciphertext_sha256=sha,archive_file=a.research_archive.name,
                                   archive_authenticated_readback=True,next_technical_seed_not_published=True)
                     if a.next_technical_seed:
-                        proof2=next_proof(technical,joined,scores,result["source_receipts"])
+                        proof2=next_proof(technical,joined,scores,result["source_receipts"],signal=signal,parent_seed=parent_seed,parent_chip=parent_chip,parent_marker=parent_marker)
                         if len(packed)!=len(technical):
                             raise ValueError("DAILY_SEED_COUNT")
-                        seed=publish(a.next_technical_seed,secret,calendar+[SIGNAL],packed,proof2,expected_signal=SIGNAL)
+                        seed=publish(a.next_technical_seed,secret,calendar+[signal],packed,proof2,expected_signal=signal)
                         result.update(next_technical_seed_not_published=False,
                                       next_technical_seed_authenticated=True,
                                       next_technical_seed_records=seed["records"],
@@ -324,18 +356,18 @@ def main():
                                       next_technical_seed_bytes=a.next_technical_seed.stat().st_size,
                                       next_institutional_state_not_published=True)
                         if a.next_chip_state:
-                            new_bodies,chip_receipts,attempts=retrieve(dest,SIGNAL,time_gate)
+                            new_bodies,chip_receipts,attempts=retrieve(dest,signal,gate)
                             result.update(next_chip_source_receipts=chip_receipts,
                                           next_chip_http_request_attempts=attempts,
                                           total_http_request_attempts=result["http_request_attempts"]+attempts)
                             if len(new_bodies)==2:
-                                sessions=(calendar+[SIGNAL])[-20:]
-                                next_queue,sums,stats=advance_queue(calendar[-20:],SIGNAL,queue,new_bodies)
-                                next_chip=normalized_next(packed,sums,SIGNAL)
-                                state={"date":SIGNAL,"sessions":sessions,"institutional_states":next_queue,
+                                sessions=(calendar+[signal])[-20:]
+                                next_queue,sums,stats=advance_queue(calendar[-20:],signal,queue,new_bodies)
+                                next_chip=normalized_next(packed,sums,signal)
+                                state={"date":signal,"sessions":sessions,"institutional_states":next_queue,
                                        "normalized_chip":next_chip,"seed_records_sha256":seed["seed_records_sha256"],
                                        "source_receipts":chip_receipts,
-                                       "parent_chip_ciphertext_sha256":STATE_PIN,
+                                       "parent_chip_ciphertext_sha256":parent_chip,
                                        "research_only":True}
                                 state_sha=seal(a.next_chip_state,secret,state)
                                 result.update(status="DAILY_RESEARCH_AND_BOTH_NEXT_STATES_ENCRYPTED",
@@ -353,7 +385,7 @@ def main():
                                               next_chip_daily_window_report=stats,
                                               next_chip_sessions=sessions)
                                 if a.completion_marker:
-                                    marker,marker_sha=complete(a.root,secret,calendar+[SIGNAL],manifest,chip,result,
+                                    marker,marker_sha=complete(a.root,secret,calendar+[signal],manifest,chip,result,
                                         a.research_archive,a.next_technical_seed,a.next_chip_state,a.completion_marker)
                                     result.update(completion_marker_authenticated=True,
                                                   completion_marker_file=a.completion_marker.name,
