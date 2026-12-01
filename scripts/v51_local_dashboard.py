@@ -19,6 +19,7 @@ from scripts.v51_mops_daily_score import digest
 from scripts.v51_research_settlement import selections
 from scripts.v51_stock_detail import stock_details,render_stock
 from scripts.v51_dashboard_quotes import enrich
+from scripts.v51_portfolio import render_portfolio,parse_form,portfolio,MAX_BODY
 
 def snapshot(root,path,secret,calendar,manifest,prior_chip,*,with_details=False):
     records=[]
@@ -115,6 +116,7 @@ def render(data=None):
         parts.append('</div><h2>雙模型研究排名</h2><p class="muted">依封存原始排名排列，非交易推薦。展開表格可查看完整名單。</p>')
         selections(data["scores"])
         if data.get("stock_details"):
+            parts.append('<p><a href="?portfolio">持股損益與集中度分析</a></p>')
             parts.append('<form method="get"><label for="stock">股票代號查詢</label> <input id="stock" name="stock" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required> <button type="submit">查看個股</button></form>')
         for name,rows in data["scores"].items():
             parts.append('<details><summary>'+escape(name)+' · '+str(len(rows))+' 檔</summary><div class="scroll"><table><thead><tr><th>排名</th><th>市場</th><th>代號</th><th>研究評分</th><th>前20%</th></tr></thead><tbody>')
@@ -138,6 +140,8 @@ def route_page(path,host,expected_host,token,page,data=None):
         return None
     if not sep or not query:
         return page
+    if query=="portfolio" and data is not None and data.get("stock_details"):
+        return render_portfolio(data,CSS)
     if len(query)!=10 or not query.startswith("stock=") or not query[6:].isascii() or not query[6:].isdigit():
         return None
     code=query[6:]
@@ -155,6 +159,8 @@ def handler(page,token,data=None):
             if body is None:
                 self.send_error(404)
                 return
+            self.send_page(body)
+        def send_page(self,body):
             self.send_response(200)
             self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(body)))
@@ -165,7 +171,34 @@ def handler(page,token,data=None):
             self.end_headers()
             self.wfile.write(body)
         def do_POST(self):
-            self.send_error(405)
+            host="127.0.0.1:"+str(self.server.server_port)
+            base,sep,query=self.path.partition("?")
+            if (query!="portfolio" or not allowed(base,self.headers.get("Host"),host,token)
+                or data is None or not data.get("stock_details")):
+                self.send_error(404)
+                return
+            if self.headers.get("Origin")!="http://"+host:
+                self.send_error(403)
+                return
+            if (self.headers.get("Transfer-Encoding") is not None
+                or self.headers.get_content_type()!="application/x-www-form-urlencoded"
+                or len(self.headers.get_all("Content-Length",[]))!=1):
+                self.send_error(400)
+                return
+            try:
+                n=int(self.headers["Content-Length"])
+                if not 0<n<=MAX_BODY:
+                    raise ValueError("PORTFOLIO_BODY")
+                self.connection.settimeout(5)
+                raw=self.rfile.read(n)
+                if len(raw)!=n:
+                    raise ValueError("PORTFOLIO_BODY")
+                rows=parse_form(raw)
+                result=portfolio(rows,data["stock_details"])
+            except (ValueError,UnicodeError,TimeoutError):
+                self.send_page(render_portfolio(data,CSS,error=True))
+                return
+            self.send_page(render_portfolio(data,CSS,result=result))
     return LocalHandler
 
 def serve(page,data=None):
