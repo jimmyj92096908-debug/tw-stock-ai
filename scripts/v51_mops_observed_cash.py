@@ -48,7 +48,7 @@ def parse_candidate(r, sid, day, number):
     shares=r[15].strip()
     if not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)",shares) or int(shares.replace(",",""))<=0:
         raise ValueError("participating shares absent or invalid")
-    exchange=EXPECTED.get(sid)
+    exchange=EXPECTED.get(sid) if (sid,day) in TARGETS else None
     return {"stock_id":sid,"market_assumed_from_owner_selection":"twse","ex_date":day,
             "company_name":r[1],"dividend_period":r[2],"record_date":record,"payment_date":pay,
             "announcement_local_date":announced,"announcement_local_time":clock.isoformat(),
@@ -65,11 +65,14 @@ def parse_candidate(r, sid, day, number):
 def sid_header_like(row):
     return any(c.strip() in ("公司代號","公司名稱","現金股利-除息交易日") for c in row)
 
-def review(raw,encoding="cp950"):
+def review(raw,encoding="cp950",*,target_keys=None):
     rows=decode_rows(raw,encoding)
     if not rows or tuple(rows[0])!=HEADER:
         raise ValueError("observed 19-column header mismatch")
-    target_ids={s for s,d in TARGETS}
+    target_keys=set(TARGETS if target_keys is None else target_keys)
+    target_ids={s for s,d in target_keys}
+    if not target_keys or any(not re.fullmatch(r"[0-9]{4}",sid) or sid=="1589" or parse_day(day)!=day for sid,day in target_keys):
+        raise ValueError("invalid target event roster")
     grouped=defaultdict(list); bad=defaultdict(list); inventory=Counter()
     repeated_header_records=[]
     for i,r in enumerate(rows[1:],2):
@@ -105,10 +108,10 @@ def review(raw,encoding="cp950"):
         except ValueError:
             bad[sid].append(i)
             continue
-        if (sid,day) in TARGETS:
+        if (sid,day) in target_keys:
             grouped[(sid,day)].append((i,r))
     candidates=[]; unresolved=[]
-    for sid,day in sorted(TARGETS):
+    for sid,day in sorted(target_keys):
         records=grouped[(sid,day)]
         problem=None
         if bad[sid]:
@@ -134,7 +137,8 @@ def review(raw,encoding="cp950"):
             "source_header":list(HEADER),"inventory":dict(inventory),
             "header_record_numbers":[1,*repeated_header_records],
             "non_header_csv_records":len(rows)-1-len(repeated_header_records),
-            "priority_roster_size":len(TARGETS),"prior_target_sha256":PIN,
+            "priority_roster_size":len(target_keys),"prior_target_sha256":PIN if target_keys==set(TARGETS) else None,
+            "target_scope":"priority_24" if target_keys==set(TARGETS) else "caller_supplied_unverified_roster",
             "candidate_count":len(candidates),"exact_exchange_matches":sum(r["exact_exchange_match"] is True for r in candidates),
             "candidates":candidates,"unresolved":unresolved,
             "blank_is_not_verified_zero":True,"owner_export_origin_independently_verified":False,
