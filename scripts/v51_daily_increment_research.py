@@ -1,5 +1,6 @@
 """Owner-run Dec 1 research scoring from the two authenticated Nov 30 seeds."""
 import argparse
+import gzip
 from collections import Counter
 from datetime import date,datetime,time as clock,timezone,timedelta
 from fractions import Fraction
@@ -10,7 +11,8 @@ import time
 import requests
 from scripts.v51_next_lagged_chip import (
     seed_report,SEED_FILE,SEED_BYTES,SEED_PIN,open_state,seal,chip_for,MAX_STATE)
-from scripts.v51_continuation_seed import readback,secret_from_key,unpack,check_new_path
+from scripts.v51_continuation_seed import (
+    readback,secret_from_key,unpack,check_new_path,compact,publish,enc,MAX_RECORD,MAX_FILE,MAX_ISSUERS)
 from scripts.v51_full_scope_technical import (
     load_frozen_calendar,read_bounded,write_json,join_features,coverage_gate,
     digest,signal_bar,MARKETS,LIMIT,_is_reparse,validate_manifest)
@@ -107,7 +109,7 @@ def parse_price(m,k,raw):
         raise ValueError("DAILY_QUOTE_COVERAGE")
     return out
 
-def advance(record,bar,calendar):
+def advance(record,bar,calendar,*,with_state=False):
     k=record["market"],record["stock_id"]
     if (bar["market"],bar["stock_id"])!=k or calendar[-1]!=LAG:
         raise ValueError("DAILY_ADVANCE_IDENTITY")
@@ -120,7 +122,26 @@ def advance(record,bar,calendar):
         pass
     if last is None or last[:3]!=[*k,SIGNAL]:
         raise ValueError("DAILY_VECTOR_UNAVAILABLE")
-    return last
+    if not with_state:
+        return last
+    o,_,_,c=scaled_prices(bar)
+    raw20=record["raw20"][1:]+[[SIGNAL,o,c,new["volume"]]]
+    state=compact(*k,scale,adjusted+[new],raw20,last)
+    unpack(state,calendar+[SIGNAL],expected_signal=SIGNAL)
+    return last,state
+
+def pack_state(state):
+    raw=enc(state)
+    if len(raw)>MAX_RECORD:
+        raise ValueError("DAILY_SEED_RECORD_LIMIT")
+    return gzip.compress(raw,compresslevel=6,mtime=0)
+
+def next_proof(technical,joined,scores,receipts):
+    return {"signal_date":SIGNAL,"parent_seed_records_sha256":SEED_PIN,
+            "parent_chip_ciphertext_sha256":STATE_PIN,"manifest_sha256":MANIFEST,
+            "technical_extension_rows":len(technical),"technical_extension_sha256":digest(technical),
+            "joined_feature_sha256":digest(joined),"research_scores_sha256":digest(scores),
+            "source_receipts_sha256":digest(receipts),"research_only":True}
 
 def verify_states(root,secret,calendar,proof,chip_report):
     chip,sums=decode_chip(root,secret,chip_report,calendar)
@@ -166,8 +187,9 @@ def run_sources(dest,result):
         print(m,k,rec["status"],rec.get("error_code",""),flush=True)
     return prices,affected
 
-def build_rows(records,prices,affected,calendar):
+def build_rows(records,prices,affected,calendar,*,packed=None):
     technical=[]
+    packed_size=0
     counts={m:Counter() for m in MARKETS}
     for r in records:
         k=r["market"],r["stock_id"]
@@ -183,10 +205,19 @@ def build_rows(records,prices,affected,calendar):
             c["missing_or_scope_mismatch"]+=1
             continue
         try:
-            row=advance(r,bar,calendar)
+            value=advance(r,bar,calendar,with_state=packed is not None)
         except (ValueError,ArithmeticError):
             c["technical_extension_blocked"]+=1
             continue
+        if packed is not None:
+            row,state=value
+            b=pack_state(state)
+            packed_size+=len(b)
+            if len(packed)>=MAX_ISSUERS or packed_size>MAX_FILE:
+                raise ValueError("DAILY_SEED_SIZE")
+            packed.append(b)
+        else:
+            row=value
         technical.append(row)
         c["technical_vectors"]+=1
     return technical,counts
@@ -196,6 +227,7 @@ def main():
     for n in ("root","calendar-supplement","vault","seed-report","chip-report","manifest","output"):
         p.add_argument("--"+n,required=True,type=Path)
     p.add_argument("--research-archive",type=Path)
+    p.add_argument("--next-technical-seed",type=Path)
     p.add_argument("--retrieve-after-close",action="store_true")
     a=p.parse_args()
     if _is_reparse(a.root) or a.output.exists() or a.output.parent.resolve()!=a.root.resolve():
@@ -206,6 +238,12 @@ def main():
         if a.research_archive.parent.resolve()!=a.root.resolve():
             raise ValueError("DAILY_ARCHIVE_ROOT")
         check_new_path(a.research_archive)
+    if a.next_technical_seed:
+        if (not a.retrieve_after_close or not a.research_archive
+            or a.next_technical_seed.parent.resolve()!=a.root.resolve()
+            or a.next_technical_seed.resolve()==a.research_archive.resolve()):
+            p.error("Distinct private seed requires explicit retrieval and archive")
+        check_new_path(a.next_technical_seed)
     proof=seed_report(a.seed_report)
     report=json.loads(read_bounded(a.chip_report,LIMIT))
     manifest=validate_manifest(json.loads(read_bounded(a.manifest,LIMIT)))
@@ -234,7 +272,8 @@ def main():
             prices,affected=run_sources(dest,result)
             write_json(dest/"source-stage-report.json",result)
             if len(result["source_receipts"])==7 and all(r["status"]!="BLOCKED" for r in result["source_receipts"]):
-                technical,counts=build_rows(records,prices,affected,calendar)
+                packed=[] if a.next_technical_seed else None
+                technical,counts=build_rows(records,prices,affected,calendar,packed=packed)
                 joined=join_features(technical,chip,signal=SIGNAL)
                 passed=coverage_gate(joined,chip)
                 result.update(status="DAILY_RESEARCH_FEATURES_REVIEW_COMPLETE",
@@ -255,6 +294,20 @@ def main():
                                   research_score_rows=sum(map(len,scores.values())),research_scores_sha256=digest(scores),
                                   archive_ciphertext_sha256=sha,archive_file=a.research_archive.name,
                                   archive_authenticated_readback=True,next_technical_seed_not_published=True)
+                    if a.next_technical_seed:
+                        proof2=next_proof(technical,joined,scores,result["source_receipts"])
+                        if len(packed)!=len(technical):
+                            raise ValueError("DAILY_SEED_COUNT")
+                        seed=publish(a.next_technical_seed,secret,calendar+[SIGNAL],packed,proof2,expected_signal=SIGNAL)
+                        result.update(next_technical_seed_not_published=False,
+                                      next_technical_seed_authenticated=True,
+                                      next_technical_seed_records=seed["records"],
+                                      next_technical_seed_issuers=seed["issuer_counts"],
+                                      next_technical_seed_records_sha256=seed["seed_records_sha256"],
+                                      next_technical_seed_proof=proof2,
+                                      next_technical_seed_file=a.next_technical_seed.name,
+                                      next_technical_seed_bytes=a.next_technical_seed.stat().st_size,
+                                      next_institutional_state_not_published=True)
             else:
                 result["status"]="DAILY_RESEARCH_SOURCE_PARTIAL"
     finally:

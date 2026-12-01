@@ -87,7 +87,7 @@ def compact(m,s,scale,adjusted,raw20,last):
             "adjusted":[[r[f] for f in BAR_FIELDS] for r in adjusted],
             "raw20":raw20,"technical":last[3]}
 
-def unpack(record,calendar):
+def unpack(record,calendar,*,expected_signal=SIGNAL):
     if set(record)!={"market","stock_id","scale","adjusted","raw20","technical"}:
         raise ValueError("SEED_SCHEMA")
     m,s=record["market"],record["stock_id"]
@@ -102,7 +102,7 @@ def unpack(record,calendar):
     a=record["adjusted"]
     if not isinstance(a,list) or not 240<=len(a)<=len(calendar) or any(not isinstance(r,list) or len(r)!=6 for r in a):
         raise ValueError("SEED_HISTORY_LENGTH")
-    if [r[0] for r in a]!=calendar[-len(a):] or calendar[-1]!=SIGNAL:
+    if [r[0] for r in a]!=calendar[-len(a):] or calendar[-1]!=expected_signal:
         raise ValueError("SEED_CONTIGUITY")
     for d,o,h,l,c,v in a:
         if any(type(x) not in (int,float) or not math.isfinite(x) for x in (o,h,l,c)) or not 0<l<=min(o,c)<=max(o,c)<=h:
@@ -166,12 +166,12 @@ class SeedExtension(Extension):
                 raise ValueError("SEED_SIZE")
             self.seeds.append(packed)
 
-def replay_last(record,calendar):
-    rows=unpack(record,calendar)
+def replay_last(record,calendar,*,expected_signal=SIGNAL):
+    rows=unpack(record,calendar,expected_signal=expected_signal)
     last=None
     for last in vectors(rows):
         pass
-    expected=[record["market"],record["stock_id"],SIGNAL,record["technical"]]
+    expected=[record["market"],record["stock_id"],expected_signal,record["technical"]]
     if last!=expected:
         raise ValueError("SEED_VECTOR_PARITY")
     return last
@@ -189,7 +189,9 @@ def crypto(secret,salt,prefix,calendar,proof):
     aad=hashlib.sha256(MAGIC+salt+prefix+enc({"calendar":calendar,"proof":proof})).digest()
     return cipher,aad
 
-def readback(path,secret,calendar,proof,*,on_record=None):
+def readback(path,secret,calendar,proof,*,on_record=None,expected_signal=SIGNAL):
+    if not calendar or calendar[-1]!=expected_signal or proof.get("signal_date",SIGNAL)!=expected_signal:
+        raise ValueError("SEED_PROOF_DATE")
     path=Path(path)
     if _is_reparse(path) or path.stat().st_size>MAX_FILE:
         raise ValueError("SEED_FILE")
@@ -216,7 +218,7 @@ def readback(path,secret,calendar,proof,*,on_record=None):
                     raise ValueError("SEED_FOOTER")
                 return result
             obj=unzip_record(raw)
-            row=replay_last(obj,calendar)
+            row=replay_last(obj,calendar,expected_signal=expected_signal)
             k=tuple(row[:2])
             if previous is not None and k<=previous:
                 raise ValueError("SEED_ORDER")
@@ -243,7 +245,9 @@ def check_new_path(path):
         return path
     raise ValueError("SEED_OUTPUT_PATH")
 
-def publish(path,secret,calendar,packed,proof):
+def publish(path,secret,calendar,packed,proof,*,expected_signal=SIGNAL):
+    if not calendar or calendar[-1]!=expected_signal or proof.get("signal_date",SIGNAL)!=expected_signal:
+        raise ValueError("SEED_PROOF_DATE")
     path=check_new_path(path)
     temp=path.with_name(path.name+".partial-"+secrets.token_hex(8))
     salt,prefix=secrets.token_bytes(32),secrets.token_bytes(8)
@@ -261,7 +265,7 @@ def publish(path,secret,calendar,packed,proof):
                     raise ValueError("SEED_ISSUER_LIMIT")
                 obj=unzip_record(p)
                 counts[obj["market"]]+=1
-                tech.append([obj["market"],obj["stock_id"],SIGNAL,obj["technical"]])
+                tech.append([obj["market"],obj["stock_id"],expected_signal,obj["technical"]])
                 h.update(enc(obj)+b"\n")
                 _frame(f,cipher,aad,prefix,i,b"C",p)
                 if f.tell()>MAX_FILE:
@@ -271,7 +275,7 @@ def publish(path,secret,calendar,packed,proof):
             _frame(f,cipher,aad,prefix,len(packed),b"F",enc(result))
             f.flush()
             os.fsync(f.fileno())
-        if readback(temp,secret,calendar,proof)!=result:
+        if readback(temp,secret,calendar,proof,expected_signal=expected_signal)!=result:
             raise ValueError("SEED_READBACK")
         check_new_path(path)
         os.link(temp,path)
