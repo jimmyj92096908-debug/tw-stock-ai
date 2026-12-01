@@ -136,6 +136,9 @@ def render(data=None):
                     code='<a href="?stock='+code+'">'+label+'</a>'
                 parts.append('<tr><td>'+str(r["rank"])+'</td><td>'+("上市" if r["market"]=="twse" else "上櫃")+'</td><td>'+code+'</td><td>'+format(r["research_score"],".8g")+'</td><td>'+("是" if r["top20pct"] else "—")+'</td></tr>')
             parts.append('</tbody></table></div></details>')
+    if data is not None and "historical_risk" in data:
+        from scripts.v51_performance_center import render
+        parts.append(render(data["historical_risk"]))
     parts.append('<h2>績效與風險</h2><p>20 交易日結算尚未完成。勝率、實際報酬、最大回撤、Sharpe ratio 與上漲機率均不提供虛構值。</p><p class="muted">原始來源、上市資格及公司行動完整性尚未獨立認證。僅限本機，不提供下單、資料庫更新或 LINE 推播。</p></main></body></html>')
     return "".join(parts).encode("utf-8")
 
@@ -321,6 +324,10 @@ def main():
             from scripts.v51_daily_readiness import health
             print("DAILY READINESS:",json.dumps(health(data),ensure_ascii=False,allow_nan=False),flush=True)
             return
+        from scripts.v51_performance_center import REPORT as RISK_REPORT,load as load_risk
+        import os
+        if os.path.lexists(a.root/RISK_REPORT):
+            data["historical_risk"]=load_risk(a.root)
         page=render(data)
         ledger=Ledger(a.root,secret) if a.enable_holdings_ledger else None
     finally:
