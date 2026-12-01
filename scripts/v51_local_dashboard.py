@@ -114,6 +114,9 @@ def render(data=None):
                         ("上市評分",data["joined_by_market"].get("twse",0)),
                         ("上櫃評分",data["joined_by_market"].get("tpex",0))):
             parts.append('<div class="tile">'+title+'<span class="value">'+('尚未取得' if n is None else str(int(n)))+'</span></div>')
+        if "fundamental_coverage" in data:
+            n=data["fundamental_coverage"]["all_three"]
+            parts.append('<div class="tile">基本面三來源共同股票<span class="value">'+str(n)+'</span></div>')
         parts.append('</div><h2>雙模型研究排名</h2><p class="muted">依封存原始排名排列，非交易推薦。展開表格可查看完整名單。</p>')
         selections(data["scores"])
         if data.get("stock_details"):
@@ -235,12 +238,13 @@ def main():
     modes.add_argument("--preview",action="store_true")
     modes.add_argument("--partial-research",action="store_true")
     p.add_argument("--enable-holdings-ledger",action="store_true")
+    p.add_argument("--with-fundamentals",action="store_true")
     names=("root","calendar-supplement","vault","manifest","seed-report","chip-report","marker")
     for n in names:
         p.add_argument("--"+n,type=Path)
     a=p.parse_args()
     if a.preview:
-        if a.enable_holdings_ledger or any(getattr(a,n.replace("-","_")) for n in names):
+        if a.enable_holdings_ledger or a.with_fundamentals or any(getattr(a,n.replace("-","_")) for n in names):
             p.error("Preview takes no private inputs")
         return serve(render())
     if any(getattr(a,n.replace("-","_")) is None for n in names[:-1]):
@@ -268,6 +272,21 @@ def main():
             data=partial_snapshot(a.root,secret,calendar,manifest,prior_chip,with_details=True,with_quotes=True)
         else:
             data=snapshot(a.root,a.marker,secret,calendar+[SIGNAL],manifest,prior_chip,with_details=True)
+        if a.with_fundamentals:
+            from scripts.v51_dashboard_fundamentals import fetch,attach
+            import os
+            url=os.getenv("DATABASE_URL","")
+            if not url:
+                raise ValueError("FUNDAMENTAL_DATABASE_URL_REQUIRED")
+            try:
+                observed=fetch(url,data["stock_details"],data["signal_date"])
+                attach(data,observed)
+            except Exception:
+                # Do not echo a database connection string or row values.
+                raise RuntimeError("FUNDAMENTAL_READ_ONLY_IMPORT_BLOCKED") from None
+            finally:
+                del url
+            print("FUNDAMENTAL READ ONLY:",json.dumps(data["fundamental_coverage"],ensure_ascii=False),flush=True)
         page=render(data)
         ledger=Ledger(a.root,secret) if a.enable_holdings_ledger else None
     finally:

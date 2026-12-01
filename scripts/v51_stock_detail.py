@@ -2,6 +2,7 @@
 from html import escape
 import math
 from scripts.v51_research_settlement import selections
+from scripts.v51_dashboard_fundamentals import render_fundamentals
 
 LABELS=("5日價格變動比例","20日價格變動比例","MA20乖離比例","MA55乖離比例",
         "RSI14／100","ATR14／收盤價","儲存成交量／MA20",
@@ -90,5 +91,7 @@ def render_stock(data,code,css):
     parts.append('</div><h2>15項模型輸入特徵</h2><p>封存原值，尚未經截面排名轉換；列表末三項法人因子為上一交易日參考窗口。</p><table><thead><tr><th>因子</th><th>數值</th></tr></thead><tbody>')
     for label,x in zip(LABELS,r["features"]):
         parts.append('<tr><td>'+label+'</td><td>'+format(x,".8g")+'</td></tr>')
-    parts.append('</tbody></table><h2>其他資訊</h2><p>尚無通過驗證的基本面估值、上漲機率與實際績效；不顯示虛構值。</p></main></body></html>')
+    parts.append('</tbody></table>')
+    parts.append(render_fundamentals(r.get("fundamentals")))
+    parts.append('<h2>其他資訊</h2><p>尚無通過驗證的上漲機率與實際績效；不顯示虛構值。</p></main></body></html>')
     return "".join(parts).encode("utf-8")
