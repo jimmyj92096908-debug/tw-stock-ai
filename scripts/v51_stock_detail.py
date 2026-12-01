@@ -70,12 +70,17 @@ def render_stock(data,code,css):
     r=data["stock_details"][code]
     market="上市" if r["market"]=="twse" else "上櫃"
     parts=['<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>個股研究</title><style>',css,
-           '</style></head><body><main><a href="?">返回研究中心</a><h1>'+escape(code)+' · '+market+'</h1>',
+           '</style></head><body><main><a href="?">返回研究中心</a><h1>'+escape(code)+(' '+escape(r["quote_name"]) if r.get("quote_name") else '')+' · '+market+'</h1>',
            '<p>訊號日期：'+escape(data["signal_date"])+' · 法人參考：'+escape(data["chip_reference_date"])+'</p>',
            '<div class="notice">研究用途 · BLOCKED。模型分數不是機率、預期報酬或交易指令。'+
            ('今日法人續接未完成。' if data.get("partial_bundle") else '')+'</div>',
            '<div class="grid"><div class="tile">原始收盤價（元）<span class="value">'+format(r["raw_close"],".6g")+'</span></div>',
-           '<div class="tile">原始開盤價（元）<span class="value">'+format(r["raw_open"],".6g")+'</span></div></div>',
+           '<div class="tile">原始開盤價（元）<span class="value">'+format(r["raw_open"],".6g")+'</span></div>',
+           *(['<div class="tile">原始最高價（元）<span class="value">'+format(r["raw_high"],".8g")+'</span></div>',
+              '<div class="tile">原始最低價（元）<span class="value">'+format(r["raw_low"],".8g")+'</span></div>',
+              '<div class="tile">當日成交股數<span class="value">'+format(r["quote_volume"],",d")+'</span></div>'] if "raw_high" in r else []),
+           '</div>',
+           ('<p class="muted">名稱及當日行情來自已封存的官方日報；非上市資格認證。上櫃成交股數採全交易範圍來源。</p>' if "raw_high" in r else ''),
            '<h2>最近60交易日 K 線</h2><p class="muted">研究用連續調整價格，非原始歷史成交價。紅漲綠跌指單日收盤相對開盤。公司行動完整性未獨立認證。</p>',
            candles(r["bars"]),'<h2>雙模型研究評分</h2><div class="grid">']
     for name,x in r["scores"].items():
@@ -85,5 +90,5 @@ def render_stock(data,code,css):
     parts.append('</div><h2>15項模型輸入特徵</h2><p>封存原值，尚未經截面排名轉換；列表末三項法人因子為上一交易日參考窗口。</p><table><thead><tr><th>因子</th><th>數值</th></tr></thead><tbody>')
     for label,x in zip(LABELS,r["features"]):
         parts.append('<tr><td>'+label+'</td><td>'+format(x,".8g")+'</td></tr>')
-    parts.append('</tbody></table><h2>其他資訊</h2><p>尚無通過驗證的公司名稱、基本面估值、上漲機率與實際績效；不顯示虛構值。</p></main></body></html>')
+    parts.append('</tbody></table><h2>其他資訊</h2><p>尚無通過驗證的基本面估值、上漲機率與實際績效；不顯示虛構值。</p></main></body></html>')
     return "".join(parts).encode("utf-8")

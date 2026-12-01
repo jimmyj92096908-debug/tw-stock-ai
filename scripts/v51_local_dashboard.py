@@ -18,6 +18,7 @@ from scripts.v51_next_lagged_chip import open_state,MAX_STATE
 from scripts.v51_mops_daily_score import digest
 from scripts.v51_research_settlement import selections
 from scripts.v51_stock_detail import stock_details,render_stock
+from scripts.v51_dashboard_quotes import enrich
 
 def snapshot(root,path,secret,calendar,manifest,prior_chip,*,with_details=False):
     records=[]
@@ -48,7 +49,7 @@ def snapshot(root,path,secret,calendar,manifest,prior_chip,*,with_details=False)
         data["stock_details"]=stock_details(records,archive["feature_rows"],scores,health["signal_date"])
     return data
 
-def partial_snapshot(root,secret,calendar,manifest,prior_chip,*,with_details=False):
+def partial_snapshot(root,secret,calendar,manifest,prior_chip,*,with_details=False,with_quotes=False):
     from scripts.v51_daily_partial_recovery import REPORT,verify_partial
     path=root/REPORT
     report=json.loads(read_bounded(path,LIMIT))
@@ -73,6 +74,8 @@ def partial_snapshot(root,secret,calendar,manifest,prior_chip,*,with_details=Fal
             "source_independently_verified":False}
     if with_details:
         data["stock_details"]=stock_details(records,archive["feature_rows"],scores,SIGNAL)
+        if with_quotes:
+            enrich(data["stock_details"],path.with_suffix(""),archive["source_receipts"],SIGNAL)
     return data
 
 CSS="""*{box-sizing:border-box}body{margin:0;background:#0d1729;color:#e4edf5;font:15px system-ui,sans-serif;line-height:1.6}
@@ -118,7 +121,9 @@ def render(data=None):
             for r in rows:
                 code=escape(r["stock_id"])
                 if r["stock_id"] in data.get("stock_details",{}):
-                    code='<a href="?stock='+code+'">'+code+'</a>'
+                    name=data["stock_details"][r["stock_id"]].get("quote_name")
+                    label=code+(" "+escape(name) if name else "")
+                    code='<a href="?stock='+code+'">'+label+'</a>'
                 parts.append('<tr><td>'+str(r["rank"])+'</td><td>'+("上市" if r["market"]=="twse" else "上櫃")+'</td><td>'+code+'</td><td>'+format(r["research_score"],".8g")+'</td><td>'+("是" if r["top20pct"] else "—")+'</td></tr>')
             parts.append('</tbody></table></div></details>')
     parts.append('<h2>績效與風險</h2><p>20 交易日結算尚未完成。勝率、實際報酬、最大回撤、Sharpe ratio 與上漲機率均不提供虛構值。</p><p class="muted">原始來源、上市資格及公司行動完整性尚未獨立認證。僅限本機，不提供下單、資料庫更新或 LINE 推播。</p></main></body></html>')
@@ -211,7 +216,7 @@ def main():
     try:
         _,prior_chip=verify_states(a.root,secret,calendar,proof,report)
         if a.partial_research:
-            data=partial_snapshot(a.root,secret,calendar,manifest,prior_chip,with_details=True)
+            data=partial_snapshot(a.root,secret,calendar,manifest,prior_chip,with_details=True,with_quotes=True)
         else:
             data=snapshot(a.root,a.marker,secret,calendar+[SIGNAL],manifest,prior_chip,with_details=True)
         page=render(data)
