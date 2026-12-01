@@ -3,6 +3,7 @@ from html import escape
 import math
 from scripts.v51_research_settlement import selections
 from scripts.v51_dashboard_fundamentals import render_fundamentals
+from scripts.v51_dashboard_valuation import render_valuation
 
 LABELS=("5日價格變動比例","20日價格變動比例","MA20乖離比例","MA55乖離比例",
         "RSI14／100","ATR14／收盤價","儲存成交量／MA20",
@@ -93,5 +94,6 @@ def render_stock(data,code,css):
         parts.append('<tr><td>'+label+'</td><td>'+format(x,".8g")+'</td></tr>')
     parts.append('</tbody></table>')
     parts.append(render_fundamentals(r.get("fundamentals")))
+    parts.append(render_valuation(r.get("valuation"),data["signal_date"]))
     parts.append('<h2>其他資訊</h2><p>尚無通過驗證的上漲機率與實際績效；不顯示虛構值。</p></main></body></html>')
     return "".join(parts).encode("utf-8")

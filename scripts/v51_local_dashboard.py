@@ -238,6 +238,7 @@ def main():
     modes.add_argument("--preview",action="store_true")
     modes.add_argument("--partial-research",action="store_true")
     p.add_argument("--enable-holdings-ledger",action="store_true")
+    p.add_argument("--with-valuation",action="store_true")
     fm=p.add_mutually_exclusive_group()
     fm.add_argument("--with-fundamentals",action="store_true")
     fm.add_argument("--save-fundamentals-cache",action="store_true")
@@ -247,7 +248,7 @@ def main():
         p.add_argument("--"+n,type=Path)
     a=p.parse_args()
     if a.preview:
-        if a.enable_holdings_ledger or a.with_fundamentals or a.save_fundamentals_cache or a.use_fundamentals_cache or any(getattr(a,n.replace("-","_")) for n in names):
+        if a.enable_holdings_ledger or a.with_valuation or a.with_fundamentals or a.save_fundamentals_cache or a.use_fundamentals_cache or any(getattr(a,n.replace("-","_")) for n in names):
             p.error("Preview takes no private inputs")
         return serve(render())
     if any(getattr(a,n.replace("-","_")) is None for n in names[:-1]):
@@ -305,6 +306,10 @@ def main():
             except Exception:
                 raise RuntimeError("FUNDAMENTAL_IMPORT_OR_CACHE_BLOCKED") from None
             print(mode+":",json.dumps(data["fundamental_coverage"],ensure_ascii=False),flush=True)
+        if a.with_valuation:
+            from scripts.v51_dashboard_valuation import attach_saved
+            attach_saved(a.root,data)
+            print("VALUATION OFFLINE:",json.dumps(data["valuation_coverage"],ensure_ascii=False),flush=True)
         page=render(data)
         ledger=Ledger(a.root,secret) if a.enable_holdings_ledger else None
     finally:

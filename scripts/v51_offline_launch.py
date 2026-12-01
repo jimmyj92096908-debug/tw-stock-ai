@@ -27,7 +27,8 @@ def arguments(root,vault):
     if markers and not markers[0].is_file():
         raise ValueError("LAUNCH_INVALID_MARKER")
     mode=["--marker",str(markers[0])] if markers else ["--partial-research"]
-    return ["-X","utf8","-B","-m","scripts.v51_local_dashboard",*mode,
+    valuation=["--with-valuation"] if os.path.lexists(root/"v51-valuation-probe-20261201.json") else []
+    return ["-X","utf8","-B","-m","scripts.v51_local_dashboard",*mode,*valuation,
             "--enable-holdings-ledger","--use-fundamentals-cache",
             "--root",str(root),"--vault",str(vault),
             "--calendar-supplement",str(root/CALENDAR),
@@ -59,8 +60,12 @@ def main():
         return 1
     print("V51 OFFLINE LAUNCH; authenticated data date "+SIGNAL,flush=True)
     print("FULL MARKER MODE" if "--marker" in args else "PARTIAL RESEARCH MODE",flush=True)
-    return subprocess.run([sys.executable,*args],cwd=Path(__file__).resolve().parents[1],
-                          env=child_env(os.environ),check=False).returncode
+    try:
+        return subprocess.run([sys.executable,*args],cwd=Path(__file__).resolve().parents[1],
+                              env=child_env(os.environ),check=False).returncode
+    except KeyboardInterrupt:
+        print("V51 LOCAL DASHBOARD STOPPED",flush=True)
+        return 0
 
 if __name__=="__main__":
     raise SystemExit(main())

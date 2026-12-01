@@ -152,5 +152,5 @@ def render_fundamentals(data):
             v=r.get(f)
             out.append('<div class="tile">'+title+'<span class="value">'+("—" if v is None else format(v,",.2f"))+'</span></div>')
         out.append("</div>")
-    out.append("<p>TTM EPS、本益比、股價淨值比、ROE、自由現金流：尚無經驗證的完整口徑，不提供估算值。金融業與其他報表口徑可能缺漏。</p>")
+    out.append("<p>TTM EPS、ROE、自由現金流：尚無經驗證的完整口徑，不提供估算值。本益比、股價淨值比另以官方估值報表呈現（如已介接）。金融業與其他報表口徑可能缺漏。</p>")
     return "".join(out)
