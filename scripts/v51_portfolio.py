@@ -120,5 +120,7 @@ def render_portfolio(data,css,*,result=None,error=False,ledger_enabled=False,sav
             out.append('<tr><td>'+escape(v["code"])+(' '+escape(v["name"]) if v["name"] else '')+'</td><td>'+format(v["shares"],",d")+'</td>'+
                        ''.join('<td>'+fmt(v[k],k=="weight")+'</td>' for k in ("cost","close","value","pnl","weight"))+'</tr>')
         out.append('</tbody></table></div>')
-    out.append('<p class="muted">關閉頁面後請勿依賴瀏覽器保留試算。若使用共用電腦，請避免輸入私人持股。未提供歷史投組風險、產業集中度或正式績效。</p></main></body></html>')
+        from scripts.v51_portfolio_history import history,render_history
+        out.append(render_history(history(r,data["stock_details"],data["signal_date"])))
+    out.append('<p class="muted">關閉頁面後請勿依賴瀏覽器保留試算。若使用共用電腦，請避免輸入私人持股。歷史價格情境不是實際持股績效；未提供產業集中度或正式績效。</p></main></body></html>')
     return "".join(out).encode("utf-8")
