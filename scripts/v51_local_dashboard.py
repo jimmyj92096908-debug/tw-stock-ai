@@ -1,0 +1,154 @@
+"""Private, read-only loopback dashboard for the first V5.1 research bundle."""
+import argparse
+from collections import Counter
+import hashlib
+from hmac import compare_digest
+from html import escape
+from http.server import BaseHTTPRequestHandler,HTTPServer
+import json
+from pathlib import Path
+import secrets
+import webbrowser
+from scripts.v51_daily_bundle import read_marker,file_meta
+from scripts.v51_daily_bundle_review import review
+from scripts.v51_daily_increment_research import (
+    SIGNAL,LAG,seed_report,verify_states,load_frozen_calendar,validate_manifest,
+    read_bounded,secret_from_key,LIMIT)
+from scripts.v51_next_lagged_chip import open_state,MAX_STATE
+from scripts.v51_mops_daily_score import digest
+from scripts.v51_research_settlement import selections
+
+def snapshot(root,path,secret,calendar,manifest,prior_chip):
+    health=review(root,path,secret,calendar,manifest,prior_chip)
+    marker=read_marker(root,path,secret)
+    meta=file_meta(root,path,MAX_STATE+100)
+    if meta["sha256"]!=health["completion_marker_sha256"]:
+        raise ValueError("DASHBOARD_MARKER_DRIFT")
+    ref=marker["artifacts"]["archive"]
+    raw=read_bounded(root/ref["file"],MAX_STATE+100)
+    if hashlib.sha256(raw).hexdigest()!=ref["sha256"]:
+        raise ValueError("DASHBOARD_ARCHIVE_DRIFT")
+    archive=open_state(raw,secret)
+    scores=archive["scores"]
+    cohort,_=selections(scores)
+    if (digest(scores)!=health["recomputed_scores_sha256"]
+        or len(cohort)!=health["counts"]["joined_rows"]
+        or dict(Counter(m for m,s in cohort))!=health["joined_by_market"]
+        or read_marker(root,path,secret)!=marker
+        or file_meta(root,path,MAX_STATE+100)!=meta):
+        raise ValueError("DASHBOARD_SCORE_DRIFT")
+    return {"signal_date":health["signal_date"],"chip_reference_date":health["chip_reference_date"],
+            "counts":health["counts"],"joined_by_market":health["joined_by_market"],
+            "scores":scores,"research_only":True,"trade_authorized":False,
+            "model_release":"BLOCKED","prospective_holdout_started":False,
+            "source_independently_verified":False}
+
+CSS="""*{box-sizing:border-box}body{margin:0;background:#0d1729;color:#e4edf5;font:15px system-ui,sans-serif;line-height:1.6}
+main{max-width:1100px;margin:auto;padding:24px}header{border-bottom:1px solid #31435a;padding-bottom:18px}
+h1{font-size:26px;margin:0;color:#eff8ff}h2{font-size:19px}p{margin:8px 0}
+.muted{color:#9cacc0}.notice{border-left:3px solid #f2bb64;padding:12px;background:#19263a;margin:18px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}
+.tile,details{background:#142239;border:1px solid #263b50;border-radius:12px;padding:16px}
+.value{font-size:25px;color:#77d9cf;font-weight:650;display:block}details{margin:16px 0}summary{cursor:pointer;font-weight:600}
+.scroll{overflow:auto;max-height:440px;margin-top:12px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;text-align:left}
+th,td{padding:8px;border-bottom:1px solid #283b50;white-space:nowrap}th{position:sticky;top:0;background:#142239}
+@media(max-width:520px){main{padding:14px}h1{font-size:22px}.tile{padding:12px}}
+"""
+
+def render(data=None):
+    parts=['<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台股 AI 研究中心</title><style>',CSS,
+           '</style></head><body><main><header><h1>台股 AI 研究中心</h1><p class="muted">V5.1 · 本機唯讀 · 20 交易日模型</p></header>',
+           '<div class="notice">研究用途，正式模型仍為 BLOCKED。評分不是上漲機率、預期報酬率或買賣指令；尚未有正式前瞻績效。</div>']
+    if data is None:
+        parts.append('<h2>尚無經驗收的每日成果</h2><p>預覽模式，不顯示虛構股票、分數或績效。</p>')
+    else:
+        if (data.get("research_only") is not True or data.get("trade_authorized") is not False
+            or data.get("model_release")!="BLOCKED" or data.get("prospective_holdout_started") is not False):
+            raise ValueError("DASHBOARD_RELEASE_GUARD")
+        parts.append('<p>訊號日期：'+escape(data["signal_date"])+' · 法人參考日期：'+escape(data["chip_reference_date"])+'</p><div class="grid">')
+        c=data["counts"]
+        for title,n in (("技術因子",c["technical_rows"]),("雙模型共同母體",c["joined_rows"]),
+                        ("研究評分筆數",c["score_rows"]),("次日法人因子",c["next_chip_rows"]),
+                        ("上市評分",data["joined_by_market"].get("twse",0)),
+                        ("上櫃評分",data["joined_by_market"].get("tpex",0))):
+            parts.append('<div class="tile">'+title+'<span class="value">'+str(int(n))+'</span></div>')
+        parts.append('</div><h2>雙模型研究排名</h2><p class="muted">依封存原始排名排列，非交易推薦。展開表格可查看完整名單。</p>')
+        selections(data["scores"])
+        for name,rows in data["scores"].items():
+            parts.append('<details><summary>'+escape(name)+' · '+str(len(rows))+' 檔</summary><div class="scroll"><table><thead><tr><th>排名</th><th>市場</th><th>代號</th><th>研究評分</th><th>前20%</th></tr></thead><tbody>')
+            for r in rows:
+                parts.append('<tr><td>'+str(r["rank"])+'</td><td>'+("上市" if r["market"]=="twse" else "上櫃")+'</td><td>'+escape(r["stock_id"])+'</td><td>'+format(r["research_score"],".8g")+'</td><td>'+("是" if r["top20pct"] else "—")+'</td></tr>')
+            parts.append('</tbody></table></div></details>')
+    parts.append('<h2>績效與風險</h2><p>20 交易日結算尚未完成。勝率、實際報酬、最大回撤、Sharpe ratio 與上漲機率均不提供虛構值。</p><p class="muted">原始來源、上市資格及公司行動完整性尚未獨立認證。僅限本機，不提供下單、資料庫更新或 LINE 推播。</p></main></body></html>')
+    return "".join(parts).encode("utf-8")
+
+def allowed(path,host,expected_host,token):
+    return host==expected_host and compare_digest(path.encode("utf-8"),("/"+token).encode("utf-8"))
+
+def handler(page,token):
+    class LocalHandler(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+        def do_GET(self):
+            host="127.0.0.1:"+str(self.server.server_port)
+            if not allowed(self.path,self.headers.get("Host"),host,token):
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type","text/html; charset=utf-8")
+            self.send_header("Content-Length",str(len(page)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Referrer-Policy","no-referrer")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.end_headers()
+            self.wfile.write(page)
+        def do_POST(self):
+            self.send_error(405)
+    return LocalHandler
+
+def serve(page):
+    token=secrets.token_urlsafe(32)
+    with HTTPServer(("127.0.0.1",0),handler(page,token)) as server:
+        url="http://127.0.0.1:"+str(server.server_port)+"/"+token
+        # No token or private score rows printed in logs.
+        if not webbrowser.open(url):
+            raise RuntimeError("DASHBOARD_BROWSER_OPEN_FAILED")
+        print("LOCAL DASHBOARD OPENED; Ctrl+C to close. No remote access.",flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--preview",action="store_true")
+    names=("root","calendar-supplement","vault","manifest","seed-report","chip-report","marker")
+    for n in names:
+        p.add_argument("--"+n,type=Path)
+    a=p.parse_args()
+    if a.preview:
+        if any(getattr(a,n.replace("-","_")) for n in names):
+            p.error("Preview takes no private inputs")
+        return serve(render())
+    if any(getattr(a,n.replace("-","_")) is None for n in names):
+        p.error("Authenticated dashboard requires all private inputs")
+    calendar=load_frozen_calendar(a.root,a.calendar_supplement)+[LAG]
+    manifest=validate_manifest(json.loads(read_bounded(a.manifest,LIMIT)))
+    proof=seed_report(a.seed_report)
+    report=json.loads(read_bounded(a.chip_report,LIMIT))
+    from scripts.twse_archive_key_vault import load_archive_key_hex
+    key=load_archive_key_hex(a.vault)
+    try:
+        secret=secret_from_key(key)
+    finally:
+        del key
+    try:
+        _,prior_chip=verify_states(a.root,secret,calendar,proof,report)
+        page=render(snapshot(a.root,a.marker,secret,calendar+[SIGNAL],manifest,prior_chip))
+    finally:
+        del secret
+    serve(page)
+
+if __name__=="__main__":
+    main()
