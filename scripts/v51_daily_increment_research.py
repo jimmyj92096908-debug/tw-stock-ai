@@ -58,7 +58,7 @@ def verify_chip_report(r):
     if len(receipts)!=2 or {v["market"]:v["raw_sha256"] for v in receipts}!=BODY_PINS:
         raise ValueError("DAILY_CHIP_SOURCE_DRIFT")
 
-def decode_chip(root,secret,report,calendar):
+def decode_chip(root,secret,report,calendar,*,with_queue=False):
     verify_chip_report(report)
     path=root/STATE_FILE
     if _is_reparse(path):
@@ -81,7 +81,7 @@ def decode_chip(root,secret,report,calendar):
             sums[m,s]=tuple(sum(row[i] for row in rows) for i in range(3))
     if Counter(m for m,s in sums)!={"twse":1059,"tpex":623}:
         raise ValueError("DAILY_QUEUE_DRIFT")
-    return chip,sums
+    return (chip,sums,queue) if with_queue else (chip,sums)
 
 def quote_jobs():
     return [
@@ -143,8 +143,8 @@ def next_proof(technical,joined,scores,receipts):
             "joined_feature_sha256":digest(joined),"research_scores_sha256":digest(scores),
             "source_receipts_sha256":digest(receipts),"research_only":True}
 
-def verify_states(root,secret,calendar,proof,chip_report):
-    chip,sums=decode_chip(root,secret,chip_report,calendar)
+def verify_states(root,secret,calendar,proof,chip_report,*,with_queue=False):
+    chip,sums,queue=decode_chip(root,secret,chip_report,calendar,with_queue=True)
     source=root/SEED_FILE
     if _is_reparse(source) or source.stat().st_size!=SEED_BYTES:
         raise ValueError("DAILY_SEED_FILE")
@@ -159,7 +159,7 @@ def verify_states(root,secret,calendar,proof,chip_report):
     if (footer["seed_records_sha256"]!=SEED_PIN or footer["issuer_counts"]!={"twse":903,"tpex":583}
         or reproduced!=chip or digest(reproduced)!=CHIP_PIN):
         raise ValueError("DAILY_STATE_PARITY")
-    return records,chip
+    return (records,chip,queue) if with_queue else (records,chip)
 
 def run_sources(dest,result):
     prices={}
@@ -228,6 +228,7 @@ def main():
         p.add_argument("--"+n,required=True,type=Path)
     p.add_argument("--research-archive",type=Path)
     p.add_argument("--next-technical-seed",type=Path)
+    p.add_argument("--next-chip-state",type=Path)
     p.add_argument("--retrieve-after-close",action="store_true")
     a=p.parse_args()
     if _is_reparse(a.root) or a.output.exists() or a.output.parent.resolve()!=a.root.resolve():
@@ -244,6 +245,12 @@ def main():
             or a.next_technical_seed.resolve()==a.research_archive.resolve()):
             p.error("Distinct private seed requires explicit retrieval and archive")
         check_new_path(a.next_technical_seed)
+    if a.next_chip_state:
+        if (not a.next_technical_seed or a.next_chip_state.parent.resolve()!=a.root.resolve()
+            or a.next_chip_state.resolve() in (a.next_technical_seed.resolve(),a.research_archive.resolve())):
+            p.error("Distinct next chip state requires both research archive and technical seed")
+        check_new_path(a.next_chip_state)
+        from scripts.v51_daily_queue_advance import retrieve,advance_queue,normalized_next
     proof=seed_report(a.seed_report)
     report=json.loads(read_bounded(a.chip_report,LIMIT))
     manifest=validate_manifest(json.loads(read_bounded(a.manifest,LIMIT)))
@@ -262,7 +269,7 @@ def main():
     finally:
         del key
     try:
-        records,chip=verify_states(a.root,secret,calendar,proof,report)
+        records,chip,queue=verify_states(a.root,secret,calendar,proof,report,with_queue=True)
         result.update(technical_seed_authenticated=True,chip_state_authenticated=True,
                       normalized_chip_reproduced=True,seed_rows=len(records),normalized_chip_rows=len(chip),
                       local_after_close_gate_passed=time_gate(datetime.now(timezone.utc)))
@@ -308,6 +315,37 @@ def main():
                                       next_technical_seed_file=a.next_technical_seed.name,
                                       next_technical_seed_bytes=a.next_technical_seed.stat().st_size,
                                       next_institutional_state_not_published=True)
+                        if a.next_chip_state:
+                            new_bodies,chip_receipts,attempts=retrieve(dest,SIGNAL,time_gate)
+                            result.update(next_chip_source_receipts=chip_receipts,
+                                          next_chip_http_request_attempts=attempts,
+                                          total_http_request_attempts=result["http_request_attempts"]+attempts)
+                            if len(new_bodies)==2:
+                                sessions=(calendar+[SIGNAL])[-20:]
+                                next_queue,sums,stats=advance_queue(calendar[-20:],SIGNAL,queue,new_bodies)
+                                next_chip=normalized_next(packed,sums,SIGNAL)
+                                state={"date":SIGNAL,"sessions":sessions,"institutional_states":next_queue,
+                                       "normalized_chip":next_chip,"seed_records_sha256":seed["seed_records_sha256"],
+                                       "source_receipts":chip_receipts,
+                                       "parent_chip_ciphertext_sha256":STATE_PIN,
+                                       "research_only":True}
+                                state_sha=seal(a.next_chip_state,secret,state)
+                                result.update(status="DAILY_RESEARCH_AND_BOTH_NEXT_STATES_ENCRYPTED",
+                                              next_institutional_state_not_published=False,
+                                              next_chip_state_authenticated=True,
+                                              next_chip_state_file=a.next_chip_state.name,
+                                              next_chip_state_bytes=a.next_chip_state.stat().st_size,
+                                              next_chip_ciphertext_sha256=state_sha,
+                                              next_chip_queue_rows=len(next_queue),
+                                              next_chip_queue_sha256=digest(next_queue),
+                                              next_chip_strict20_by_market=dict(Counter(m for m,s in sums)),
+                                              next_chip_normalized_rows=len(next_chip),
+                                              next_chip_normalized_by_market=dict(Counter(r[0] for r in next_chip)),
+                                              next_chip_normalized_sha256=digest(next_chip),
+                                              next_chip_daily_window_report=stats,
+                                              next_chip_sessions=sessions)
+                            else:
+                                result["status"]="DAILY_RESEARCH_SCORES_ENCRYPTED_NEXT_CHIP_PARTIAL"
             else:
                 result["status"]="DAILY_RESEARCH_SOURCE_PARTIAL"
     finally:
