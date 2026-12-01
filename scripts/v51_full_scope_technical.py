@@ -257,7 +257,10 @@ def main():
         p.add_argument("--"+name,required=True,type=Path)
     p.add_argument("--retrieve-full-scope",action="store_true")
     p.add_argument("--institutional-tail-report",type=Path)
+    p.add_argument("--scope-diagnostic-report",type=Path)
     a=p.parse_args()
+    if a.scope_diagnostic_report and not a.retrieve_full_scope:
+        p.error("Scope diagnostic requires explicit retrieval option")
     if a.output.exists() or _is_reparse(a.root):
         raise ValueError("OUTPUT_ROOT")
     prior(json.loads(read_bounded(a.prior_report,LIMIT)))
@@ -296,17 +299,22 @@ def main():
     full={}
     receipts=[]
     attempts=0
+    if a.scope_diagnostic_report:
+        from scripts.v51_tpex_daily_quotes_bridge import pinned_candidate,parse_full_json,fetch_candidate
     if a.retrieve_full_scope:
         for d in DATES:
-            if attempts:
-                time.sleep(20)
-            attempts+=1
             rec={"date":d}
             try:
-                raw,r=fetch_full(d,dest)
+                if a.scope_diagnostic_report and d==SECOND:
+                    raw,r=pinned_candidate(a.scope_diagnostic_report)
+                else:
+                    if attempts:
+                        time.sleep(20)
+                    attempts+=1
+                    raw,r=(fetch_candidate(d,dest) if a.scope_diagnostic_report else fetch_full(d,dest))
                 rec.update(r)
-                full[d]=parse_full(raw,d)
-                rec.update(status="PARSED_FULL_SCOPE_DATED",rows=len(full[d]))
+                full[d]=(parse_full_json(raw,d) if a.scope_diagnostic_report else parse_full(raw,d))
+                rec.update(status="PARSED_DATED_SCOPE_CANDIDATE" if a.scope_diagnostic_report else "PARSED_FULL_SCOPE_DATED",rows=len(full[d]))
             except (ValueError,TypeError,KeyError,OSError,ArithmeticError,requests.RequestException) as e:
                 rec.update(status="BLOCKED",error_type=type(e).__name__,error_code=error_code(e))
             receipts.append(rec)
@@ -320,6 +328,9 @@ def main():
             "volume_unit_stability_verified":False,"historical_snapshot_modified":False,
             "new_predictions_issued":0,"model_fit_runs":0,"production_neon_writes":0,
             "line_messages_sent":0,"model_release":"BLOCKED","pooled_dual_market_scoring_allowed":False}
+    result["tpex_daily_quotes_candidate_mode"]=bool(a.scope_diagnostic_report)
+    result["tpex_full_scope_semantics_independently_verified"]=False
+    result["reused_daily_quotes_receipts"]=sum(r.get("reused_saved_bytes") is True for r in receipts)
     write_json(dest/"source-stage-report.json",result)
     # Always extend TWSE. TPEx only when all three full-scope dated reports pass.
     active={k:v for k,v in prices.items() if k[0]=="twse"}
@@ -400,6 +411,10 @@ def main():
             raise ValueError("CHIP_REPLAY_DRIFT")
         joined=join_features(acc.latest,chip)
         counts=Counter(m for m,s,x in joined)
+        tw_join=[r for r in joined if r[0]=="twse"]
+        if len(tw_join)!=901 or digest(tw_join)!="c48824f9d083be84e8ba4cda016b7827e913fd73ab081730f7ed163f11dd6071":
+            raise ValueError("TWSE_JOIN_DRIFT")
+        result["prior_twse_join_pin_verified"]=True
         result.update(technical_and_chip_join_not_run=False,
                       normalized_chip_pin_verified=True,normalized_chip_rows=len(chip),
                       historical_joined_rows=len(joined),historical_joined_by_market=dict(counts),
