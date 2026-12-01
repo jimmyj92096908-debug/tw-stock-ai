@@ -22,7 +22,7 @@ from scripts.v51_dashboard_quotes import enrich
 from scripts.v51_portfolio import render_portfolio,parse_form,portfolio,MAX_BODY
 from scripts.v51_holdings_ledger import Ledger
 
-def snapshot(root,path,secret,calendar,manifest,prior_chip,*,with_details=False):
+def snapshot(root,path,secret,calendar,manifest,prior_chip,*,with_details=False,with_quotes=False):
     records=[]
     health=review(root,path,secret,calendar,manifest,prior_chip,on_verified_records=records.extend if with_details else None)
     marker=read_marker(root,path,secret)
@@ -49,6 +49,10 @@ def snapshot(root,path,secret,calendar,manifest,prior_chip,*,with_details=False)
             "source_independently_verified":False}
     if with_details:
         data["stock_details"]=stock_details(records,archive["feature_rows"],scores,health["signal_date"])
+        if with_quotes:
+            from scripts.v51_daily_partial_recovery import REPORT
+            # First bundle recovery reuses the original seven archived source receipts.
+            enrich(data["stock_details"],(root/REPORT).with_suffix(""),archive["source_receipts"],health["signal_date"])
     return data
 
 def partial_snapshot(root,secret,calendar,manifest,prior_chip,*,with_details=False,with_quotes=False):
@@ -239,6 +243,7 @@ def main():
     modes.add_argument("--partial-research",action="store_true")
     p.add_argument("--enable-holdings-ledger",action="store_true")
     p.add_argument("--with-valuation",action="store_true")
+    p.add_argument("--health-only",action="store_true")
     fm=p.add_mutually_exclusive_group()
     fm.add_argument("--with-fundamentals",action="store_true")
     fm.add_argument("--save-fundamentals-cache",action="store_true")
@@ -248,7 +253,7 @@ def main():
         p.add_argument("--"+n,type=Path)
     a=p.parse_args()
     if a.preview:
-        if a.enable_holdings_ledger or a.with_valuation or a.with_fundamentals or a.save_fundamentals_cache or a.use_fundamentals_cache or any(getattr(a,n.replace("-","_")) for n in names):
+        if a.health_only or a.enable_holdings_ledger or a.with_valuation or a.with_fundamentals or a.save_fundamentals_cache or a.use_fundamentals_cache or any(getattr(a,n.replace("-","_")) for n in names):
             p.error("Preview takes no private inputs")
         return serve(render())
     if any(getattr(a,n.replace("-","_")) is None for n in names[:-1]):
@@ -260,6 +265,8 @@ def main():
             p.error("Completion marker exists; use authenticated full mode")
     elif a.marker is None:
         p.error("Full dashboard requires completion marker")
+    if a.health_only and (a.with_fundamentals or a.save_fundamentals_cache):
+        p.error("Health-only requires offline fundamental mode")
     calendar=load_frozen_calendar(a.root,a.calendar_supplement)+[LAG]
     manifest=validate_manifest(json.loads(read_bounded(a.manifest,LIMIT)))
     proof=seed_report(a.seed_report)
@@ -275,7 +282,7 @@ def main():
         if a.partial_research:
             data=partial_snapshot(a.root,secret,calendar,manifest,prior_chip,with_details=True,with_quotes=True)
         else:
-            data=snapshot(a.root,a.marker,secret,calendar+[SIGNAL],manifest,prior_chip,with_details=True)
+            data=snapshot(a.root,a.marker,secret,calendar+[SIGNAL],manifest,prior_chip,with_details=True,with_quotes=True)
         if a.with_fundamentals or a.save_fundamentals_cache or a.use_fundamentals_cache:
             from scripts.v51_dashboard_fundamentals import fetch_rows,assemble,attach
             from scripts.v51_fundamental_cache import save,load,path_for
@@ -310,6 +317,10 @@ def main():
             from scripts.v51_dashboard_valuation import attach_saved
             attach_saved(a.root,data)
             print("VALUATION OFFLINE:",json.dumps(data["valuation_coverage"],ensure_ascii=False),flush=True)
+        if a.health_only:
+            from scripts.v51_daily_readiness import health
+            print("DAILY READINESS:",json.dumps(health(data),ensure_ascii=False,allow_nan=False),flush=True)
+            return
         page=render(data)
         ledger=Ledger(a.root,secret) if a.enable_holdings_ledger else None
     finally:

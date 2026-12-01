@@ -11,7 +11,7 @@ CHIP="v51-next-lagged-chip-20261201-133704919.json"
 MANIFEST="v51-mops-candidate-freeze-20261201-101523546.json"
 CALENDAR="v51-calendar-supplement-qz56in50"
 
-def arguments(root,vault):
+def arguments(root,vault,*,check_only=False):
     root=Path(root)
     vault=Path(vault)
     if not root.is_dir() or not vault.is_file():
@@ -28,8 +28,9 @@ def arguments(root,vault):
         raise ValueError("LAUNCH_INVALID_MARKER")
     mode=["--marker",str(markers[0])] if markers else ["--partial-research"]
     valuation=["--with-valuation"] if os.path.lexists(root/"v51-valuation-probe-20261201.json") else []
-    return ["-X","utf8","-B","-m","scripts.v51_local_dashboard",*mode,*valuation,
-            "--enable-holdings-ledger","--use-fundamentals-cache",
+    operation=["--health-only"] if check_only else ["--enable-holdings-ledger"]
+    return ["-X","utf8","-B","-m","scripts.v51_local_dashboard",*mode,*valuation,*operation,
+            "--use-fundamentals-cache",
             "--root",str(root),"--vault",str(vault),
             "--calendar-supplement",str(root/CALENDAR),
             "--seed-report",str(root/SEED),"--chip-report",str(root/CHIP),
@@ -52,9 +53,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root",type=Path,default=Path.home()/"TwStockPrivate")
     p.add_argument("--vault",type=Path)
+    p.add_argument("--check-only",action="store_true")
     a=p.parse_args()
     try:
-        args=arguments(a.root,a.vault or default_vault(os.environ))
+        args=arguments(a.root,a.vault or default_vault(os.environ),check_only=a.check_only)
     except (ValueError,OSError) as e:
         print("OFFLINE LAUNCH BLOCKED:",str(e),file=sys.stderr)
         return 1
