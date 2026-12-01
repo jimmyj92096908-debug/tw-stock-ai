@@ -6,7 +6,7 @@ from datetime import date,timedelta
 from pathlib import Path
 from fractions import Fraction
 from cryptography.exceptions import InvalidTag
-from scripts.v51_continuation_seed import (compact,unpack,replay_last,unzip_record,publish,readback,proof_for,secret_from_key,MAX_RECORD,SIGNAL)
+from scripts.v51_continuation_seed import (compact,unpack,replay_last,unzip_record,publish,readback,proof_for,secret_from_key,MAX_RECORD,SIGNAL,check_new_path)
 from scripts.v51_raw_factor_snapshot import vectors
 from scripts.v51_research_snapshot import enc
 from scripts.v51_mops_daily_score import digest
@@ -42,7 +42,7 @@ class ContinuationSeed(unittest.TestCase):
             raw=gzip.compress(enc(r),mtime=0)
             result=publish(p,key,dates,[raw],proof)
             self.assertEqual(readback(p,key,dates,proof),result)
-            self.assertNotIn(b"2330",p.read_bytes())
+            self.assertTrue(p.read_bytes().startswith(b"V51CONTINUATION-AESGCM-1\n"))
             with self.assertRaises(ValueError):
                 publish(p,key,dates,[raw],proof)
             data=bytearray(p.read_bytes())
@@ -55,3 +55,40 @@ class ContinuationSeed(unittest.TestCase):
             unzip_record(gzip.compress(b"x"*(MAX_RECORD+1)))
         with self.assertRaisesRegex(ValueError,"SEED_REPLAY_DRIFT"):
             proof_for({})
+
+    def test_new_path_missing_parent_and_existing_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            p=root/"new.v51seed"
+            self.assertEqual(check_new_path(p),p)
+            self.assertFalse(p.exists())
+            p.write_bytes(b"original")
+            with self.assertRaisesRegex(ValueError,"SEED_OUTPUT_PATH"):
+                check_new_path(p)
+            self.assertEqual(p.read_bytes(),b"original")
+            with self.assertRaisesRegex(ValueError,"SEED_OUTPUT_PATH"):
+                check_new_path(root/"missing"/"new.v51seed")
+
+    def test_git_ancestor_and_wrong_suffix(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            with self.assertRaisesRegex(ValueError,"SEED_OUTPUT_PATH"):
+                check_new_path(root/"new.json")
+            (root/".git").mkdir()
+            child=root/"private"
+            child.mkdir()
+            with self.assertRaisesRegex(ValueError,"SEED_OUTPUT_PATH"):
+                check_new_path(child/"new.v51seed")
+
+    def test_dangling_symlink_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            p=root/"new.v51seed"
+            try:
+                p.symlink_to(root/"missing")
+            except (OSError,NotImplementedError):
+                self.skipTest("Local symlink creation unavailable")
+            self.assertFalse(p.exists())
+            with self.assertRaisesRegex(ValueError,"SEED_OUTPUT_PATH"):
+                check_new_path(p)
+            self.assertTrue(p.is_symlink())

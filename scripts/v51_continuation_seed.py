@@ -228,10 +228,23 @@ def readback(path,secret,calendar,proof,*,on_record=None):
                 on_record(obj) # provisional until footer authenticates; no external effects
     raise ValueError("SEED_FOOTER_MISSING")
 
-def publish(path,secret,calendar,packed,proof):
-    path=Path(path)
-    if path.suffix!=".v51seed" or path.exists() or any(_is_reparse(p) for p in (path,path.parent)) or any((p/".git").exists() for p in path.parents):
+def check_new_path(path):
+    # lstat on a NEW destination is expected to raise FileNotFoundError.
+    # Do not use exists() alone: a dangling symlink also returns False.
+    path=Path(os.path.abspath(path))
+    if path.suffix!=".v51seed" or not path.parent.is_dir():
         raise ValueError("SEED_OUTPUT_PATH")
+    for parent in path.parents:
+        if _is_reparse(parent) or os.path.lexists(parent/".git"):
+            raise ValueError("SEED_OUTPUT_PATH")
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return path
+    raise ValueError("SEED_OUTPUT_PATH")
+
+def publish(path,secret,calendar,packed,proof):
+    path=check_new_path(path)
     temp=path.with_name(path.name+".partial-"+secrets.token_hex(8))
     salt,prefix=secrets.token_bytes(32),secrets.token_bytes(8)
     cipher,aad=crypto(secret,salt,prefix,calendar,proof)
@@ -260,6 +273,7 @@ def publish(path,secret,calendar,packed,proof):
             os.fsync(f.fileno())
         if readback(temp,secret,calendar,proof)!=result:
             raise ValueError("SEED_READBACK")
+        check_new_path(path)
         os.link(temp,path)
         return result
     finally:
