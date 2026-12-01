@@ -258,9 +258,18 @@ def main():
     p.add_argument("--retrieve-full-scope",action="store_true")
     p.add_argument("--institutional-tail-report",type=Path)
     p.add_argument("--scope-diagnostic-report",type=Path)
+    p.add_argument("--offline-replay-report",type=Path)
+    p.add_argument("--continuation-seed",type=Path)
     a=p.parse_args()
-    if a.scope_diagnostic_report and not a.retrieve_full_scope:
+    if a.offline_replay_report:
+        if a.retrieve_full_scope or not a.scope_diagnostic_report or not a.institutional_tail_report:
+            p.error("Offline replay requires scope and institutional reports, without retrieval")
+        from scripts.v51_continuation_seed import verify_report,saved_candidate,SeedExtension,secret_from_key,proof_for,publish
+        verify_report(a.offline_replay_report)
+    elif a.scope_diagnostic_report and not a.retrieve_full_scope:
         p.error("Scope diagnostic requires explicit retrieval option")
+    if a.continuation_seed and (not a.offline_replay_report or a.continuation_seed.parent.resolve()!=a.root.resolve() or a.continuation_seed.exists()):
+        p.error("New private seed requires offline replay and owner root")
     if a.output.exists() or _is_reparse(a.root):
         raise ValueError("OUTPUT_ROOT")
     prior(json.loads(read_bounded(a.prior_report,LIMIT)))
@@ -301,11 +310,13 @@ def main():
     attempts=0
     if a.scope_diagnostic_report:
         from scripts.v51_tpex_daily_quotes_bridge import pinned_candidate,parse_full_json,fetch_candidate
-    if a.retrieve_full_scope:
+    if a.retrieve_full_scope or a.offline_replay_report:
         for d in DATES:
             rec={"date":d}
             try:
-                if a.scope_diagnostic_report and d==SECOND:
+                if a.offline_replay_report:
+                    raw,r=saved_candidate(d,a.offline_replay_report,a.scope_diagnostic_report)
+                elif a.scope_diagnostic_report and d==SECOND:
                     raw,r=pinned_candidate(a.scope_diagnostic_report)
                 else:
                     if attempts:
@@ -320,6 +331,8 @@ def main():
             receipts.append(rec)
             print("TPEx full",d,rec["status"],rec.get("error_code",""),flush=True)
             if rec["status"]=="BLOCKED":
+                if a.offline_replay_report:
+                    raise ValueError("OFFLINE_SOURCE_REPLAY_BLOCKED")
                 break
     result={"status":"FULL_SCOPE_TECHNICAL_SOURCE_STAGE","signal_date":SIGNAL,
             "reused_pinned_source_receipts":len(records),"full_scope_receipts":receipts,
@@ -354,7 +367,7 @@ def main():
     counts=Counter()
     tp={d:Counter() for d in (SECOND,CHIP_DAY)}
     previous={}
-    acc=Extension(calendar,events,values,active,ratios,affected)
+    acc=(SeedExtension if a.continuation_seed else Extension)(calendar,events,values,active,ratios,affected)
     c=Cohorts(calendar) if a.institutional_tail_report else None
     def consume(row):
         if c is not None:
@@ -378,6 +391,7 @@ def main():
     from scripts.twse_archive_key_vault import load_archive_key_hex
     key=load_archive_key_hex(a.vault)
     try:
+        seed_secret=secret_from_key(key) if a.continuation_seed else None
         footer=verify(a.root/NAME,key,calendar,BASELINE,on_row=consume)
     finally:
         del key
@@ -431,6 +445,19 @@ def main():
                           historical_pooled_scores_recomputed=True)
         else:
             result["status"]="HISTORICAL_NEXT_SESSION_PARTIAL_FEATURE_JOIN_COMPLETE"
+    if a.offline_replay_report:
+        proof=proof_for(result)
+        result["offline_exact_dual_model_replay_verified"]=True
+        if a.continuation_seed:
+            try:
+                seed=publish(a.continuation_seed,seed_secret,calendar+[SIGNAL],acc.seeds,proof)
+            finally:
+                del seed_secret
+            result.update(continuation_seed_authenticated=True,continuation_seed_bytes=a.continuation_seed.stat().st_size,
+                          continuation_seed_issuers=seed["issuer_counts"],continuation_seed_records=seed["records"],
+                          continuation_seed_sha256=seed["seed_records_sha256"],continuation_seed_file=a.continuation_seed.name,
+                          continuation_seed_full_contiguous_adjusted_history=True,
+                          next_session_institutional_inputs_not_verified=True,live_scheduler_not_enabled=True)
     write_json(a.output,result)
     print(json.dumps(result,indent=2,allow_nan=False))
 
