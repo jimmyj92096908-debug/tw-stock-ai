@@ -42,7 +42,12 @@ def value(entry, exit_price, ratio, cash):
 
 def reference(old, published, ratio, cash):
     v62.require(old>cash>=0 and ratio>0 and published>0,"REFERENCE_INPUT")
-    return abs((old-cash)/ratio-published)<F("0.01")
+    # TWSE official reduction calculator truncates after two decimal places:
+    # https://www.twse.com.tw/zh/announcement/reduction/cal2.html
+    # All four frozen reference rows match this exact-cent convention.
+    # Do not confuse the reference price with the tick-rounded auction base.
+    cents = ((old-cash)*100/ratio).__floor__()
+    return published == F(cents, 100)
 
 def payment_state(cash, payment, end):
     if not cash:
