@@ -74,3 +74,29 @@ class OfflineValidationReplayTests(unittest.TestCase):
             self.assertIsNone(row["score_time_halt_feature"])
             self.assertIsNone(row["return_label"])
             self.assertFalse(row["training_eligible"])
+
+    def test_daily_archive_is_separate_and_requires_exact_dates(self):
+        day = "2025-07-03"
+        table = {"date": "114/07/03", "title": replay.DAILY_TITLE,
+                 "category": replay.DAILY_CATEGORY, "totalCount": 1,
+                 "fields": replay.DAILY_FIELDS,
+                 "data": [["2729", "----", "----", "----", "----", "0", "0"]]}
+        doc = {"stat": "ok", "date": "20250703", "tables": [table]}
+        raw = json.dumps(doc).encode()
+        with self.assertRaisesRegex(ValueError, "TPEx_DAILY_IDENTITY"):
+            replay.daily_table(raw, "2025-07-07")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.assertIsNone(replay.daily_evidence(root, day))
+            receipt = {"date": day, "source": replay.TPEX_DAILY_URL,
+                       "params": {"date": "2025/07/03", "type": "EW", "response": "json"},
+                       "response_sha256": replay.digest(raw)}
+            (root / (day + ".receipt.json")).write_text(json.dumps(receipt), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "TPEx_DAILY_PAIR_INCOMPLETE"):
+                replay.daily_evidence(root, day)
+            (root / (day + ".response.json")).write_bytes(raw)
+            source = replay.daily_evidence(root, day)
+            actual = replay.daily_observation(source, "2729")
+            self.assertEqual(actual["status"], "DAILY_ZERO_TOTALS_NO_OHLC")
+            self.assertEqual(actual["body_sha256"], replay.digest(raw))
+            self.assertEqual(replay.daily_observation(source, "5287")["status"], "DAILY_NO_ROW")

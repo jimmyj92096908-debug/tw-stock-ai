@@ -1,6 +1,6 @@
 # V60 offline validation evidence replay
 
-Run from the repository in Windows PowerShell with Python 3.11 and the project's dependencies installed. The archive paths are explicit. The private root supplies both TWSE monthly pilot directories and the existing official STOCK_DAY cache. The evidence directory supplies the frozen audit, the three preserved TPEx resume directories, the frozen calendar and supplement, the notice bodies and the pinned v3 review index.
+Run from the repository in Windows PowerShell with Python 3.11 and the project's dependencies installed. The archive paths are explicit. The private root supplies both TWSE monthly pilot directories and the existing official STOCK_DAY cache. It also supplies any paired TPEx dated artifacts in official-tpex-bulk-price-cache. The evidence directory supplies the frozen audit, the three preserved TPEx resume directories, the frozen calendar and supplement, the notice bodies and the pinned v3 review index.
 
 ```powershell
 $archive = Join-Path $env:USERPROFILE 'TwStockPrivate'
@@ -22,7 +22,7 @@ The replay uses archived reports as hash commitments, checks receipts and raw re
 | No valid regular-lot bar and cause unresolved | 21 | 6 |
 | Total | 137 | 34 |
 
-The monthly evidence independently reports 98 absent rows and 39 rows without a valid bar. Both observations are retained even when a halt overlaps. TPEx trade count, reported volume unit and raw OHLC stay separate. Eight TPEx rows with zero reported lots have positive trade counts. Positive reported lots also coexist with missing OHLC for 2729 on 2025-07-03 and 5287 on 2025-07-07. The official daily quote includes multiple trade types, and separate intraday and after-hours odd-lot pages are available. Dated cross-checks remain pending. The same aggregate quantity cannot establish a regular-lot open or close execution.
+The monthly evidence independently reports 98 absent rows and 39 rows without a valid bar. Both observations are retained even when a halt overlaps. TPEx trade count, reported volume unit and raw OHLC stay separate. Eight TPEx rows with zero reported lots have positive trade counts. Positive reported lots also coexist with missing OHLC for 2729 on 2025-07-03 and 5287 on 2025-07-07. The separate dated TPEx no-fixed-price archive covers 14 of the 44 TPEx keys. Eight exact security rows show zero shares, zero trades and missing OHLC, including 2729 and 5287 on the dates above. Six keys have no row in the dated table. Another 30 keys have no dated archive in the local cache. Dated intraday and after-hours odd-lot records remain pending. Aggregate quantities cannot establish a regular-lot open or close execution.
 
 - [TPEx official daily quote](https://www.tpex.org.tw/web/stock/aftertrading/daily_close_quotes/stk_quote_result.php?l=zh-tw&o=htm)
 - [TPEx official intraday odd-lot close](https://www.tpex.org.tw/zh-tw/mainboard/trading/info/odd-lot/pricing.html)

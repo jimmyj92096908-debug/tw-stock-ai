@@ -17,6 +17,7 @@ from scripts.v51_monthly_gap_review import review
 from scripts.v60_action_gap_replay import read
 from scripts.v60_validation_gap_plan import collect
 from src.official_market_feed import nonnegative_int, official_date
+from src.tpex_dated_bulk_canary import ENDPOINT as TPEX_DAILY_URL, clean_field
 
 
 REVIEW_SHA = "25a6a1a922cc46416759d1364de60bf9d63f3b6a3bdd36ec4b419f78397e65e9"
@@ -114,6 +115,73 @@ def monthly_evidence(root, evidence, groups, refs, edges, pins):
     require(result.keys() == refs.keys(), "MONTHLY_KEY_CONSERVATION")
     return result
 
+
+
+DAILY_TITLE = "上櫃股票每日收盤行情(不含定價)"
+DAILY_CATEGORY = "所有證券(不含權證、牛熊證)"
+DAILY_FIELDS = ("代號", "開盤", "最高", "最低", "收盤", "成交股數", "成交筆數")
+
+
+def daily_table(raw, day):
+    doc = json.loads(raw)
+    table, = doc["tables"]
+    rows = table["data"]
+    fields = tuple(map(clean_field, table["fields"]))
+    require(doc["stat"] == "ok" and doc["date"] == day.replace("-", "")
+            and table["date"] == roc(day) and table["title"] == DAILY_TITLE
+            and table["category"] == DAILY_CATEGORY and table["totalCount"] == len(rows)
+            and len(set(fields)) == len(fields) and set(DAILY_FIELDS) <= set(fields),
+            "TPEx_DAILY_IDENTITY")
+    require(all(len(row) == len(fields) for row in rows), "TPEx_DAILY_ROW_WIDTH")
+    code, *indexes = (fields.index(name) for name in DAILY_FIELDS)
+    result = {row[code]: [row[i] for i in indexes] for row in rows}
+    require(len(result) == len(rows), "TPEx_DAILY_DUPLICATE_SECURITY")
+    return result
+
+
+def archive_leaf_exists(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def daily_evidence(folder, day):
+    if not archive_leaf_exists(folder):
+        return None
+    require(folder.is_dir() and not _is_reparse(folder), "TPEx_DAILY_CACHE_PATH")
+    leaf = folder / (day + ".receipt.json")
+    body = folder / (day + ".response.json")
+    if not any(map(archive_leaf_exists, (leaf, body))):
+        return None
+    require(all(map(archive_leaf_exists, (leaf, body))), "TPEx_DAILY_PAIR_INCOMPLETE")
+    receipt_raw = read(folder, leaf, 16384)
+    receipt = json.loads(receipt_raw)
+    require(receipt["date"] == day and receipt["source"] == TPEX_DAILY_URL and receipt["params"]
+            == {"date": day.replace("-", "/"), "type": "EW", "response": "json"},
+            "TPEx_DAILY_QUERY")
+    raw = pinned(folder, body.name, receipt["response_sha256"])
+    return daily_table(raw, day), {
+        "source": TPEX_DAILY_URL, "date": day, "source_table": DAILY_TITLE,
+        "body_sha256": digest(raw), "receipt_sha256": digest(receipt_raw),
+    }
+
+
+def daily_observation(source, stock):
+    if source is None:
+        return {"status": "DAILY_ARCHIVE_UNAVAILABLE"}
+    rows, proof = source
+    if stock not in rows:
+        return {**proof, "status": "DAILY_NO_ROW"}
+    ohlc = rows[stock][:4]
+    volume, trades = map(nonnegative_int, rows[stock][4:])
+    return {
+        **proof, "status": "DAILY_ZERO_TOTALS_NO_OHLC"
+        if volume == trades == 0 and all(re.fullmatch(r"-+", p.strip()) for p in ohlc)
+        else "DAILY_ROW_REVIEW",
+        "raw_ohlc": ohlc, "reported_shares": volume, "reported_trade_count": trades,
+    }
 
 def notice_category(interval, day, sessions):
     start = interval["start_inclusive"]
@@ -251,6 +319,10 @@ def run(root, evidence, supplement):
     def notice_body(name):
         return pinned(evidence, name, pins[name])
 
+    @lru_cache(maxsize=None)
+    def tpex_daily(day):
+        return daily_evidence(root / "official-tpex-bulk-price-cache", day)
+
     gaps = {}
     for item in review_doc["gaps"]:
         key = market, stock, day = tuple(item[k] for k in ("market", "stock_id", "date"))
@@ -269,6 +341,7 @@ def run(root, evidence, supplement):
             "monthly": quote, **observations, "notice_interval": interval, "notice_sha256s": {name: pins[name] for name in sources},
             "notice_point_in_time_verified": False, "regular_lot_execution_verified": False,
             "cause_unresolved": interval is None,
+            "tpex_daily_crosscheck": daily_observation(tpex_daily(day), stock) if market == "tpex" else None,
         }
     require(gaps.keys() == refs.keys(), "NOTICE_SCOPE_CONSERVATION")
     counts = Counter(row["monthly"]["status"] for row in gaps.values())
@@ -281,6 +354,8 @@ def run(root, evidence, supplement):
             calendar, separators=(",", ":")).encode()), "monthly_counts": dict(counts),
         "categories": dict(Counter(row["category"] for row in gaps.values())),
         "edge_categories": dict(Counter(gaps[k]["category"] for k in edges)),
+        "tpex_daily_counts": dict(Counter(row["tpex_daily_crosscheck"]["status"]
+                                          for row in gaps.values() if row["market"] == "tpex")),
         "gaps": list(gaps.values()), "affected_validation_windows": labels,
         "unaffected_validation_windows_from_parent": {
             group["horizon"]: group["complete_validation_windows"] for group in report["results"]
