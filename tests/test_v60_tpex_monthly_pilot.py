@@ -13,7 +13,56 @@ def fixture():
 def raw(obj):
     return json.dumps(obj).encode()
 
+OFFICIAL_EMPTY = ('{"tables":[{"title":"個股日成交資訊","subtitle":"5481 新華 114年06月",'
+    '"date":"20250601","data":[],"fields":["日 期","成交張數","成交仟元","開盤","最高","最低","收盤","漲跌","筆數"],'
+    '"notes":[],"totalCount":0,"summary":[]}],"date":"20250601","code":"5481","name":"新華",'
+    '"showListPriceNote":false,"showListPriceLink":false,"flagField":"張數","stat":"ok"}').encode()
+EMPTY_JOB={"stock_id":"5481","month":"2025-06","dates":["2025-06-02"]}
+
 class TpexMonthly(unittest.TestCase):
+    def test_official_empty_requires_matching_identity_and_count(self):
+        result=p.inspect(OFFICIAL_EMPTY,EMPTY_JOB)
+        self.assertEqual(result["outcomes"],{"2025-06-02":{"status":"NO_ROW"}})
+        for table,key,value in (
+            (False,"code","5482"), (False,"name","其他"), (False,"date","20250602"),
+            (True,"date","20250501"), (True,"subtitle","5481 新華 114年05月"),
+            (True,"subtitle","5482 新華 114年06月"), (True,"subtitle","5481 新華 114年06月 2330"),
+            (True,"totalCount",1), (True,"totalCount",False),
+        ):
+            with self.subTest(key=key,value=value):
+                obj=json.loads(OFFICIAL_EMPTY)
+                (obj["tables"][0] if table else obj)[key]=value
+                with self.assertRaisesRegex(ValueError,"TITLE_IDENTITY|MONTH_ROWS"):
+                    p.inspect(raw(obj),EMPTY_JOB)
+
+    def test_replay_preserves_original_and_counts_only_network(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            original=root/p.FOLDER
+            original.mkdir()
+            body=original/"tpex-5481-2025-06.response.json"
+            proof=original/"tpex-5481-2025-06.receipt.json"
+            body.write_bytes(OFFICIAL_EMPTY)
+            receipt={"source":p.URL,"params":p.params(EMPTY_JOB),"raw_sha256":p.PARTIAL_BODY_SHA,
+                     "size":len(OFFICIAL_EMPTY),"parent_report_sha256":p.PARENT_SHA}
+            proof.write_bytes(raw(receipt))
+            replay=p.replay_partial(root,EMPTY_JOB)
+            dest=root/"resume"
+            dest.mkdir()
+            calls=[]
+            def fetch(job):
+                calls.append(job)
+                return raw(fixture())
+            result=p.capture(dest,[EMPTY_JOB,J],fetcher=fetch,replay=replay)
+            self.assertEqual(calls,[J])
+            self.assertEqual(result["http_request_attempts"],1)
+            self.assertTrue(result["evidence"][0]["replayed_partial"])
+            self.assertEqual((dest/body.name).read_bytes(),body.read_bytes())
+            self.assertEqual(proof.read_bytes(),raw(receipt))
+            body.write_bytes(OFFICIAL_EMPTY+b" ")
+            with self.assertRaisesRegex(ValueError,"REPLAY_RECEIPT"):
+                p.replay_partial(root,EMPTY_JOB)
+
     def test_source_units_and_missing(self):
         r=p.inspect(raw(fixture()),J)
         self.assertEqual(r["reported_volume_unit_field"],"成交仟股")
