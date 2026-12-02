@@ -13,13 +13,14 @@ from scripts.v51_probability_calibration import schedule,scores
 from scripts.v51_paired_ridge_research import ic
 from scripts.v68_partial_position_research import position_stats,require
 from scripts.v70_net_win_classification import summarize_group
-from scripts.v69_fixed_model_attribution import check_stats
+from scripts.v69_fixed_model_attribution import check_stats,V68_FILE,V60_SHA
 from scripts.v67_validation_research_bounds import read_local
 from scripts.v51_continuation_seed import _is_reparse
 from scripts.v60_allocation_research import SLIPS
 
 PARENT="v78-local-acceptance-20261203-041240-386.json"
 BASELINE="v69-local-acceptance-20261202-154415-015.json"
+TRAINING_COUNTS={5:(429147,371),20:(409765,356)}
 FULL="full15"
 VARIANTS={FULL:list(range(15)),**{"omit_"+n:[j for j in range(15) if j!=i] for i,n in enumerate(NAMES)}}
 
@@ -57,6 +58,20 @@ def summarize(rows,name):
             "full_minus_variant_mean_net":{str(s):mean([paired_delta(x["stats"][str(s)],y["stats"][str(s)])
                                          for x,y in zip(b,a,strict=True)]) for s in SLIPS}}
 
+def training_reference(obj,digest,baseline):
+    # V69 checked these fields against V68 but did not serialize them.
+    require(digest==baseline["v68_local_report_sha256"],"V68_PARENT_HASH")
+    require(obj["status"]=="V68_PARTIAL_POSITION_RESEARCH_COMPLETE"
+            and obj["parent_sha256"]==V60_SHA and obj["research_rows"]==TOTAL
+            and obj["research_dates"]==810 and obj["keyed_feature_sha256"]==FEATURE_SHA
+            and obj["approved_training_rows"]==obj["approved_total_return_rows"]==0
+            and obj["model_release"]=="BLOCKED" and obj["trade_authorized"] is False,"V68_SCOPE")
+    results=obj["results"]
+    counts={v["horizon"]:(v["training_rows"],v["training_dates"]) for v in results}
+    require(len(results)==2 and counts==TRAINING_COUNTS
+            and all(type(n) is int for pair in counts.values() for n in pair),"V68_TRAINING_COUNTS")
+    return counts
+
 def load_parents(root):
     p,d=read_local(root,PARENT)
     b,db=read_local(root,BASELINE)
@@ -70,17 +85,19 @@ def load_parents(root):
         out={(e["year"],e["horizon"]):e for e in obj["results"]}
         require(len(obj["results"])==len(out)==4 and set(out)==set(WINDOWS),"PARENT_RESULTS")
         return out
-    return index(p),index(b),{"v78":d,"v69":db}
+    v68,d68=read_local(root,V68_FILE)
+    counts=training_reference(v68,d68,b)
+    return index(p),index(b),counts,{"v78":d,"v69":db,"v68":d68}
 
-def experiment(days,calendar,parents,baseline,h,start,split):
+def experiment(days,calendar,parents,baseline,h,start,split,training_counts):
     models={name:fit(days,start,h,cols) for name,cols in VARIANTS.items()}
     require(len({m[-2:] for m in models.values()})==1,"TRAINING_PARITY")
+    require(models[FULL][-2:]==training_counts[h],"BASELINE_TRAINING")
     out=[]
     for year,lo,hi in ((2025,start,split),(2026,split,len(calendar))):
         p,b=parents[year,h],baseline[year,h]
         ii=schedule(days,lo,hi,h)
         require(len(ii)==len(p["window_records"])==len(b["window_records"])==WINDOWS[year,h],"SCHEDULE")
-        require(models[FULL][-2:]==(b["training_rows"],b["training_dates"]),"BASELINE_TRAINING")
         rows=[]
         for i,old,base in zip(ii,p["window_records"],b["window_records"],strict=True):
             a=days[i]
@@ -106,7 +123,7 @@ def experiment(days,calendar,parents,baseline,h,start,split):
     return out
 
 def run(root,supplement,key):
-    p,b,hashes=load_parents(root)
+    p,b,counts,hashes=load_parents(root)
     calendar=load_frozen_calendar(root,supplement)
     require(calendar[-1]=="2026-11-27","CALENDAR_END")
     panel=Panel(calendar)
@@ -116,9 +133,10 @@ def run(root,supplement,key):
             and meta["small_cohort_excluded_rows"]==0,"PANEL_SCOPE")
     start=next(i for i,d in enumerate(calendar) if d.startswith("2025"))
     split=next(i for i,d in enumerate(calendar) if d.startswith("2026"))
-    results=[r for h in (5,20) for r in experiment(days,calendar,p,b,h,start,split)]
+    results=[r for h in (5,20) for r in experiment(days,calendar,p,b,h,start,split,counts)]
     return {"status":"V79_FACTOR_ABLATION_RESEARCH_COMPLETE",**meta,
             "source_report_sha256":hashes,"local_reports_not_independently_authenticated":True,
+            "training_count_reference":"V68 report bound by V69 parent digest",
             "factor_names":list(NAMES),"model_fit_runs":32,"fixed_ridge_lambda":2,
             "training_label_clip":[-.5,.5],"training_labels_mature_before_2025":True,
             "factor_ablation_year_horizon_comparisons":60,
