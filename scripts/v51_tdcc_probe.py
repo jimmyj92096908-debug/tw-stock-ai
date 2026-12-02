@@ -88,7 +88,7 @@ def calculate(rows):
         "big_holders":holders(range(12,16)),"mega_shares":mega,"mega_holders":holders((15,)),
         "big_pct":ratio(big),"mega_pct":ratio(mega),"small_pct":ratio(shares(range(1,4)))}
 
-def parse(raw,roster,observed):
+def parse(raw,roster,observed,*,on_adjustment=None):
     if not isinstance(raw,bytes) or not 0<len(raw)<=MAX or observed.utcoffset() is None:
         raise ValueError("TDCC_INPUT")
     try:
@@ -147,6 +147,8 @@ def parse(raw,roster,observed):
                 result=calculate(by[s])
             except ValueError as e:
                 blocked[str(e)]+=1
+                if str(e)=="TDCC_NONZERO_ADJUSTMENT_REVIEW" and on_adjustment is not None:
+                    on_adjustment(s,m,by[s].copy())
                 continue
             accepted.append({"stock_id":s,"market":m,"as_of_date":asof.isoformat(),**result})
     if len(accepted)+sum(blocked.values())!=len(roster):
