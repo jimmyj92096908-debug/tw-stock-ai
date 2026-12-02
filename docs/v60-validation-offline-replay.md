@@ -100,3 +100,21 @@ For an independent membership check, append `--vault $vault` to the Python invoc
 The six-key evidence replay additionally checks the pinned 2025-07-14 TPEx aggregate quote under `v60-edge-evidence/case8906`. The exact 8906 row records 0 shares, 0 trades, zero turnover and four missing OHLC fields. Displayed bids and offers are present. They are retained as quotes and excluded from execution prices. A formal halt or underlying cause remains unverified.
 
 - [TPEx aggregate daily quote](https://www.tpex.org.tw/web/stock/aftertrading/daily_close_quotes/stk_quote_result.php?l=zh-tw&o=htm)
+
+## Halt notice issue dates
+
+The notice issue-date audit reads the three archived TPEx dispatch bodies and replays their SHA-256 and issuer identities. The issue date is distinct from the issuer filing date, the halt effective date, and the time the public market announcement became available. Even a dispatch issued before the signal date remains ineligible as a signal-time feature until publication availability is verified.
+
+- For 3290, the exchange dispatched the capital reduction notice on 2025-07-30. The trading stop begins 2025-08-14 and the resumption is 2025-08-25. Both affected signal dates follow the issue date, with no verified publication timestamp.
+- For 5481, the first dispatch was issued 2025-05-16, after the two affected 2025-05-15 signals and on the planned entry date. The 2025-07-01 continuation takes effect on 2025-07-03, after the observed gaps and both planned exits. It cannot establish earlier availability.
+- The audit covers all 137 gap keys, including the 34 entry or exit keys. Original dated dispatches cover 25 keys and 3 entry or exit keys. The table for other official halt intervals lists 91 keys and 25 entry or exit keys with effective dates alone. It prioritizes original-notice follow-up by affected entry and exit dates.
+
+From the checked-out code directory, use the same `$project`, `$py`, `$archive` and `$evidence` values as in the fixed-session policy audit.
+
+```powershell
+$output = Join-Path $project ("v60-notice-issue-date-{0}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& $py -X utf8 -B -m scripts.v60_notice_issue_date_audit --root $archive --evidence $evidence --calendar-supplement (Join-Path $evidence 'v51-calendar-supplement-qz56in50') --output $output
+if ($LASTEXITCODE -ne 0) { throw 'V60 halt notice issue-date audit failed' }
+```
+
+- [TPEx exchange announcement search](https://www.tpex.org.tw/zh-tw/announce/market/announce.html)
