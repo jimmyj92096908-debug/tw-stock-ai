@@ -53,7 +53,8 @@ def day(v):
 def ratio(n,d,change=False):
     if n is None or d is None or d==0:
         return None
-    return str((Decimal(n-d if change else n)/Decimal(d)).quantize(Decimal(".00000001")))
+    value=(Decimal(n-d if change else n)/Decimal(d)).quantize(Decimal(".00000001"))
+    return format(value.copy_abs() if value.is_zero() else value,".8f")
 
 def candidate(m,s,mb,sb,ml,sl,mp=None,sp=None):
     return {"market":m,"stock_id":s,"report_date":DAY,
