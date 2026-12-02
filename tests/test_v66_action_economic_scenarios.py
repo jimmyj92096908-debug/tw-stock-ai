@@ -18,6 +18,23 @@ class ActionEconomics(unittest.TestCase):
     def test_reference_parity(self):
         self.assertTrue(reference(F("28.65"),F("36.64"),F(".7"),F(3)))
         self.assertFalse(reference(F("28.65"),F("36.65"),F(".7"),F(3)))
+    def test_four_frozen_reference_rows(self):
+        for s,old,published in (("3290","28.65","36.64"),
+                               ("2101","40","44.08"),
+                               ("4414","3.17","12.03"),
+                               ("9927","52.4","69.11")):
+            with self.subTest(stock=s):
+                ratio,cash=map(F,TERMS[s][3:5])
+                self.assertTrue(reference(F(old),F(published),ratio,cash))
+                self.assertFalse(reference(F(old),F(published)+F(".01"),ratio,cash))
+                self.assertFalse(reference(F(old),F(published)-F(".01"),ratio,cash))
+    def test_reference_exact_cent_boundary(self):
+        self.assertTrue(reference(F("10.01"),F("10.01"),F(1),F(0)))
+        self.assertFalse(reference(F("10.01"),F("10"),F(1),F(0)))
+    def test_reference_invalid_input(self):
+        for args in [(3,1,1,3),(3,1,0,0),(3,0,1,0),(3,1,1,-1)]:
+            with self.assertRaisesRegex(ValueError,"REFERENCE_INPUT"):
+                reference(*map(F,args))
     def test_reference_exact_cash_ratio(self):
         for s in ("3290","2101","9927"):
             r,c=map(F,TERMS[s][3:5])
