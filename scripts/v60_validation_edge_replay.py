@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from scripts.v51_tpex_daily_quotes_bridge import select_table
 from scripts.v60_validation_offline_replay import (
     _is_reparse, daily_evidence, daily_observation, digest, pinned, read,
     require, roc, run as replay_validation,
@@ -29,6 +30,7 @@ TPEX_BASE = "https://www.tpex.org.tw/www/zh-tw/afterTrading/"
 TWSE_BASE = "https://www.twse.com.tw/rwd/zh/afterTrading/"
 TWSE_DAY_PIN = "8ef0ea7265cffa286c7406e8c23f7478c32df0782b17216e972d884b145148ad"
 BODY_PINS = {
+    "tpex-aggregate-2025-07-14": "fe94e0e04b3bb9554022ff92f16e20039815366aed3146fd07a1202cf8f1abae",
     "tpex-daily-2025-06-18": "dbc8d15185fd1a1868fa00c0d6adc97c5655b5119e3eca478024e04c65242ca3",
     "tpex-daily-2025-07-14": "9e77ed8db0dce9cc061c38fd41091cc3ebee7d718c6a8edc76a85b91fe9bdcd2",
     "tpex-after-hours-2025-01-03": "c8715c008a3db4694ab367a45ebcbef1b420a82103bca83e15f665ec9c089811",
@@ -83,12 +85,12 @@ def odd_lot_table(raw, day, session):
                         ("成交股數", "成交筆數", amount, price))
 
 
-def odd_lot_archive(folder, stem, day, source, params):
+def dated_archive(folder, stem, day, source, params):
     raw = pinned(folder, stem + ".response.json", BODY_PINS[stem])
     receipt_raw = read(folder, folder / (stem + ".receipt.json"), 16384)
     receipt = json.loads(receipt_raw)
     require(receipt["source"] == source and receipt["date"] == day and receipt["params"] == params
-            and receipt["raw_sha256"] == digest(raw), "ODD_LOT_RECEIPT_IDENTITY")
+            and receipt["raw_sha256"] == digest(raw), "EDGE_RECEIPT_IDENTITY")
     return raw, proof(receipt, receipt_raw, raw)
 
 
@@ -98,7 +100,7 @@ def tpex_odd_lot(folder, day, session):
     if not intraday:
         params["type"] = "Daily"
     source = TPEX_BASE + ("oddQuote" if intraday else "odd")
-    raw, provenance = odd_lot_archive(folder, f"tpex-{session}-{day}", day, source, params)
+    raw, provenance = dated_archive(folder, f"tpex-{session}-{day}", day, source, params)
     return odd_lot_table(raw, day, session), provenance
 
 
@@ -106,7 +108,7 @@ def twse_odd_lot(folder, day, session):
     intraday = session == "intraday"
     source = TWSE_BASE + ("TWTC7U" if intraday else "TWT53U")
     params = {"date": day.replace("-", ""), "selectType": "ALLBUT0999", "response": "json"}
-    raw, provenance = odd_lot_archive(folder, f"twse-{session}-{day}", day, source, params)
+    raw, provenance = dated_archive(folder, f"twse-{session}-{day}", day, source, params)
     body = json.loads(raw)
     title = roc_title_date(day) + (" 盤中零股交易行情單" if intraday else " 盤後零股交易行情單")
     require(body["stat"] == "OK" and body["date"] == params["date"] and body["title"] == title
@@ -115,6 +117,31 @@ def twse_odd_lot(folder, day, session):
     price = "當日最後一次成交價" if intraday else "成交價"
     return indexed_rows(body["fields"], body["data"], "證券代號",
                         ("成交股數", "成交筆數", "成交金額", price)), provenance
+
+
+def tpex_aggregate_8906(folder):
+    day = "2025-07-14"
+    params = {"date": "2025/07/14", "response": "json"}
+    raw, provenance = dated_archive(folder, "tpex-aggregate-2025-07-14",
+                                    day, TPEX_BASE + "dailyQuotes", params)
+    table = select_table(raw, day, allowed_dates={day})
+    require(table["totalCount"] == len(table["data"]), "TPEX_AGGREGATE_ROW_COUNT")
+    names = ("開盤", "最高", "最低", "收盤", "成交股數", "成交筆數", "成交金額(元)",
+             "最後買價", "最後買量(張數)", "最後賣價", "最後賣量(張數)")
+    row = indexed_rows(table["fields"], table["data"], "代號", names)["8906"]
+    ohlc = [value.strip() for value in row[:4]]
+    shares, count, amount = map(nonnegative_int, row[4:7])
+    bid, ask = map(numeric, (row[7], row[9]))
+    bid_lots, ask_lots = map(nonnegative_int, (row[8], row[10]))
+    require(ohlc == ["---"]*4 and shares == count == amount == 0
+            and all(v is not None and v > 0 for v in (bid, bid_lots, ask, ask_lots)),
+            "TPEX_AGGREGATE_EXACT_QUOTED_ZERO")
+    return {
+        **provenance, "status": "QUOTED_WITH_ZERO_REPORTED_EXECUTIONS",
+        "raw_ohlc": ohlc, "reported_shares": shares, "reported_trade_count": count,
+        "reported_turnover_ntd": amount, "last_displayed_bid": str(bid), "last_displayed_ask": str(ask),
+        "last_displayed_bid_lots": bid_lots, "last_displayed_ask_lots": ask_lots,
+    }
 
 
 def trade_observation(archive, stock):
@@ -247,6 +274,8 @@ def run(root, evidence, calendar, edge_evidence):
             "trade_count_alignment": reconcile_trade_counts(aggregate, sessions),
             "twse_monthly_totals": monthly,
             "twse_aggregate_totals_match": twse_totals_match(monthly, daily, sessions) if monthly else None,
+            "aggregate_exchange_quote": tpex_aggregate_8906(edge_evidence / "case8906")
+            if (market, stock, day) == ("tpex", "8906", "2025-07-14") else None,
             "regular_lot_execution_verified": False, "formal_halt_established": False,
             "return_label": None,
         })

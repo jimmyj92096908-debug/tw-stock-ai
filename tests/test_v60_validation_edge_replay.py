@@ -37,7 +37,7 @@ class EdgeEvidenceTests(unittest.TestCase):
             root = Path(path)
             (root / (stem + ".response.json")).write_bytes(raw)
             (root / (stem + ".receipt.json")).write_text(json.dumps(receipt), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "ODD_LOT_RECEIPT_IDENTITY"):
+            with self.assertRaisesRegex(ValueError, "EDGE_RECEIPT_IDENTITY"):
                 edge.tpex_odd_lot(root, "2025-07-14", "intraday")
 
     def test_odd_lot_fill_does_not_create_regular_lot_price(self):

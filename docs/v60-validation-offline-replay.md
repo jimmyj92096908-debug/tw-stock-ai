@@ -69,3 +69,34 @@ Four TPEx keys with positive monthly counts reconcile to the combined odd-lot tr
 The Government Data Standards shareholding-tier appendix explains the level-16 adjustment as a discrepancy between the tier share totals and issued shares when a customer account had insufficient selling balance on the business day immediately preceding the data date. The appendix identifies level 17 as the total. It gives no arithmetic sign rule for the raw CSV field. All 46 positive adjustments in the 2026-11-27 snapshot reconcile by subtraction, and further official sign evidence is required before admission.
 
 - [Government Data Standards and shareholding-tier attachment](https://schema.gov.tw/lists/75)
+
+## Fixed-session execution policy audit
+
+The policy audit reconciles both remaining-gap diagnostics and every frozen validation and diagnostic window against the saved allocation and probability-calibration reports. The denominator includes every original cohort row. It keeps the original entry on the next reference session and exit at the 5th or 20th reference session. It emits no returns, scores or policy ranking.
+
+| 2025 validation | Windows | Retained cohort rows | Missing outcomes | Complete windows |
+| --- | ---: | ---: | ---: | ---: |
+| 5 sessions | 37 | 45,904 | 43 | 14 |
+| 20 sessions | 11 | 13,622 | 52 | 1 |
+
+The 2026 diagnostic schedule retains 49,884 rows over 36 five-session windows and 13,776 rows over 10 twenty-session windows. It has no missing baseline outcomes in those windows. These years have already been examined and cannot serve as a prospective holdout.
+
+The proposed policy skips the planned entry on an unusable entry bar. An unusable exit with a present entry bar leaves modeled settlement unknown. Interior gaps retain both planned endpoints and block the holding-path return. Two keys affected at both endpoints retain both flags, while the missing entry takes precedence. A date cutoff precedes any decision that depends on the future exit. This is a diagnostic policy whose approval is still blocked. Neither frozen score membership nor historical source evidence proves an order filled.
+
+To reproduce from Windows PowerShell, enter the checked-out code directory first. This command runs the report-based audit without unlocking the archive.
+
+```powershell
+$project = Join-Path $env:USERPROFILE '.codex\.chatgpt-projects\g-p-6afaefd97d208191928231cfd177e550'
+$archive = Join-Path $env:USERPROFILE 'TwStockPrivate'
+$evidence = Join-Path $project 'v60-evidence'
+$py = Join-Path $archive 'v3-ml-venv\Scripts\python.exe'
+$output = Join-Path $project ("v60-policy-audit-{0}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& $py -X utf8 -B -m scripts.v60_execution_policy_audit --root $archive --evidence $evidence --calendar-supplement (Join-Path $evidence 'v51-calendar-supplement-qz56in50') --output $output
+if ($LASTEXITCODE -ne 0) { throw 'V60 execution policy audit failed' }
+```
+
+For an independent membership check, append `--vault $vault` to the Python invocation, where `$vault` is the owner's existing local archive vault file. Use a fresh output file. This mode prompts locally and verifies the keyed feature hash, exact prior reference date, scheduled membership counts and the known missing keys from the encrypted source. Each scheduled window records a membership hash without exporting the underlying names or raw label values. The default mode verifies the per-window totals, while the signal-level identities of the complete cohort still require the owner-local mode. Verifying recorded reference dates does not establish historical publication timestamps.
+
+The six-key evidence replay additionally checks the pinned 2025-07-14 TPEx aggregate quote under `v60-edge-evidence/case8906`. The exact 8906 row records 0 shares, 0 trades, zero turnover and four missing OHLC fields. Displayed bids and offers are present. They are retained as quotes and excluded from execution prices. A formal halt or underlying cause remains unverified.
+
+- [TPEx aggregate daily quote](https://www.tpex.org.tw/web/stock/aftertrading/daily_close_quotes/stk_quote_result.php?l=zh-tw&o=htm)
