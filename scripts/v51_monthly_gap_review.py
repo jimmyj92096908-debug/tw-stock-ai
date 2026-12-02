@@ -46,7 +46,7 @@ def parse_monthly(obj):
         raise ValueError("MONTH_MIXED")
     return code,next(iter(months)),result
 
-def review(gaps,root):
+def review(gaps,root,*,on_target=None):
     targets=defaultdict(set)
     for (m,d),codes in gaps.items():
         if m=="twse":
@@ -97,6 +97,7 @@ def review(gaps,root):
     for (s,m),days in sorted(targets.items()):
         sources=evidence[(s,m)]
         remaining=0
+        local={}
         for d in sorted(days):
             values={rows[d] for rows in sources if d in rows}
             if not sources:
@@ -110,7 +111,10 @@ def review(gaps,root):
             else:
                 bucket="valid_candidate"
             outcomes[bucket]+=1
+            local[d]=bucket
             remaining+=int(bucket!="valid_candidate")
+        if on_target is not None:
+            on_target(s,m,dict(local),len(sources))
         if remaining:
             pending.append(remaining)
     if sum(outcomes.values())!=sum(map(len,targets.values())):
