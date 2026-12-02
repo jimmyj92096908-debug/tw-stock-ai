@@ -1,7 +1,9 @@
 import unittest
+from unittest.mock import patch
 import numpy as np
 from scripts.v79_factor_ablation_research import (
-    VARIANTS,FULL,NAMES,evaluate,paired_delta,mean,summarize,equal_optional,SLIPS)
+    VARIANTS,FULL,NAMES,evaluate,paired_delta,mean,summarize,equal_optional,SLIPS,
+    training_reference,experiment,TRAINING_COUNTS,V60_SHA,FEATURE_SHA,TOTAL)
 from scripts.v51_daily_chip_research import fit
 
 def fixture():
@@ -82,6 +84,49 @@ class FactorAblation(unittest.TestCase):
         self.assertEqual(a[-2:],b[-2:])
         self.assertAlmostEqual(a[3],0.,places=12)
         self.assertAlmostEqual(a[3],b[3],places=12)
+
+    def reference(self):
+        return {"status":"V68_PARTIAL_POSITION_RESEARCH_COMPLETE",
+                "parent_sha256":V60_SHA,"research_rows":TOTAL,"research_dates":810,
+                "keyed_feature_sha256":FEATURE_SHA,"approved_training_rows":0,
+                "approved_total_return_rows":0,"model_release":"BLOCKED","trade_authorized":False,
+                "results":[{"horizon":h,"training_rows":n,"training_dates":d}
+                           for h,(n,d) in TRAINING_COUNTS.items()]}
+
+    def test_v68_reference_binding(self):
+        self.assertEqual(training_reference(self.reference(),"abc",
+                         {"v68_local_report_sha256":"abc"}),TRAINING_COUNTS)
+
+    def test_v68_reference_drift(self):
+        with self.assertRaisesRegex(ValueError,"V68_PARENT_HASH"):
+            training_reference(self.reference(),"abc",{"v68_local_report_sha256":"def"})
+        p=self.reference()
+        p["results"][0]["training_rows"]+=1
+        with self.assertRaisesRegex(ValueError,"V68_TRAINING_COUNTS"):
+            training_reference(p,"abc",{"v68_local_report_sha256":"abc"})
+
+    def test_experiment_with_actual_v69_schema(self):
+        # V69 results deliberately omit training_rows and training_dates.
+        a=fixture()
+        days={0:a,6:a}
+        calendar=[f"2025-01-{i+1:02d}" for i in range(6)]+[f"2026-01-{i+1:02d}" for i in range(6)]
+        full_model=model(VARIANTS[FULL])
+        rec,_=evaluate(a,5,full_model,VARIANTS[FULL])
+        p,b={},{}
+        for yr,i in ((2025,0),(2026,6)):
+            row={"signal_date":calendar[i],"exit_date":calendar[i+5],
+                 "cohort_rows":20,"cohort_missing":0}
+            p[yr,5]={"window_records":[row]}
+            b[yr,5]={"window_records":[{**row,"rank_ic":{"technical_chip15":rec["rank_ic"]},
+                       "groups":{"technical_chip15_top":rec["stats"]}}]}
+        with patch("scripts.v79_factor_ablation_research.fit",side_effect=lambda days,start,h,cols:model(cols)), patch(
+                "scripts.v79_factor_ablation_research.WINDOWS",{(2025,5):1,(2026,5):1}):
+            out=experiment(days,calendar,p,b,5,0,6,{5:(1000,60)})
+            self.assertEqual(len(out),2)
+            self.assertEqual(out[0]["training_rows"],1000)
+            self.assertEqual(len(out[0]["variants"]),16)
+            with self.assertRaisesRegex(ValueError,"BASELINE_TRAINING"):
+                experiment(days,calendar,p,b,5,0,6,{5:(999,60)})
 
 if __name__=="__main__":
     unittest.main()
