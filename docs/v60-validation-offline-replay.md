@@ -33,3 +33,39 @@ The retrospective halt classification is kept outside score-time features. The 4
 The existing TDCC arithmetic audit reports 46 signed adjustment rows, 32 TWSE and 14 TPEx. All 46 reconcile when subtracting the signed adjustment. TDCC's public notes confirm ID aggregation and that the total includes unclaimed odd lots or securities payment certificates. The official sign convention and the meaning of the adjustment for this snapshot still require primary-source confirmation. No extra TDCC rows are admitted.
 
 - [TDCC official report notes](https://original-www.tdcc.com.tw/portal/zh/smWeb/qryStock)
+
+## Six remaining entry or exit keys
+
+Run the follow-up after the original replay passes. The supplied evidence directory contains the two new exact-date TPEx no-fixed-price reports and the ten official odd-lot reports with paired receipts. The private archive supplies the existing TPEx dated cache and the TWSE MI_INDEX wrapper. The replay checks each market, security and session against the original frozen keys and reads all artifacts offline.
+
+```powershell
+$project = Join-Path $env:USERPROFILE '.codex\.chatgpt-projects\g-p-6afaefd97d208191928231cfd177e550'
+$archive = Join-Path $env:USERPROFILE 'TwStockPrivate'
+$evidence = Join-Path $project 'v60-evidence'
+$edgeEvidence = Join-Path $project 'v60-edge-evidence'
+$py = Join-Path $archive 'v3-ml-venv\Scripts\python.exe'
+$output = Join-Path $project ("v60-edge-replay-{0}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+& $py -X utf8 -B -m scripts.v60_validation_edge_replay --root $archive --evidence $evidence --calendar-supplement (Join-Path $evidence 'v51-calendar-supplement-qz56in50') --edge-evidence $edgeEvidence --output $output
+if ($LASTEXITCODE -ne 0) { throw 'V60 edge evidence replay failed' }
+```
+
+| Market | Security and date | Intraday shares / trades | After-hours shares / trades |
+| --- | --- | ---: | ---: |
+| TPEx | 3178 / 2025-06-02 | 307 / 9 | 0 / 0 |
+| TPEx | 5460 / 2025-07-14 | 433 / 20 | 6 / 4 |
+| TPEx | 6432 / 2025-01-03 | 14 / 12 | 0 / 0 |
+| TPEx | 8024 / 2025-06-18 | 4 / 4 | 0 / 0 |
+| TPEx | 8906 / 2025-07-14 | 0 / 0 | 0 / 0 |
+| TWSE | 2115 / 2025-05-22 | 96 / 1 | 0 / 0 |
+
+Four TPEx keys with positive monthly counts reconcile to the combined odd-lot trade counts. For 2115, 96 shares, one trade and NTD 2,803, reconcile across the monthly, dated aggregate and odd-lot sources. The observed benchmark close or fill for a regular lot remains unavailable at all six keys. For 8906, the checked reports explicitly record zero activity and the cause remains unresolved. Approval remains at zero, and dated odd-lot evidence does not authorize a shift in execution date, regular-lot price substitution, or rebuilding a return label.
+
+- [TWSE intraday odd-lot report](https://www.twse.com.tw/zh/trading/historical/twtc7u.html)
+- [TWSE after-hours odd-lot report](https://www.twse.com.tw/zh/trading/historical/twt53u.html)
+- [TPEx dated no-fixed-price report](https://www.tpex.org.tw/zh-tw/mainboard/trading/info/mi-pricing.html)
+
+### TDCC level 16
+
+The Government Data Standards shareholding-tier appendix explains the level-16 adjustment as a discrepancy between the tier share totals and issued shares when a customer account had insufficient selling balance on the business day immediately preceding the data date. The appendix identifies level 17 as the total. It gives no arithmetic sign rule for the raw CSV field. All 46 positive adjustments in the 2026-11-27 snapshot reconcile by subtraction, and further official sign evidence is required before admission.
+
+- [Government Data Standards and shareholding-tier attachment](https://schema.gov.tw/lists/75)
