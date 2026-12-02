@@ -1,0 +1,22 @@
+name: V60 offline validation tests
+
+on:
+  pull_request:
+    branches: [v51-issuer-cash-batch-v1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'v60-validation-offline-replay'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install requests numpy "psycopg[binary]>=3.2,<4" "cryptography>=43,<49"
+      - run: python -m unittest discover -s tests -p "test_v60*.py" -v

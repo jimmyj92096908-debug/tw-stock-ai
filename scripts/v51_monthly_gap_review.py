@@ -46,7 +46,7 @@ def parse_monthly(obj):
         raise ValueError("MONTH_MIXED")
     return code,next(iter(months)),result
 
-def review(gaps,root,*,on_target=None):
+def review(gaps,root,*,on_target=None,on_sources=None):
     targets=defaultdict(set)
     for (m,d),codes in gaps.items():
         if m=="twse":
@@ -88,7 +88,7 @@ def review(gaps,root,*,on_target=None):
     evidence=defaultdict(list)
     for s,m,rows,h in payloads:
         if h in receipts:
-            evidence[(s,m)].append(rows)
+            evidence[(s,m)].append((rows,h))
             counts["target_month_payloads_receipt_matched"]+=1
         else:
             counts["target_month_payloads_without_receipt"]+=1
@@ -99,7 +99,7 @@ def review(gaps,root,*,on_target=None):
         remaining=0
         local={}
         for d in sorted(days):
-            values={rows[d] for rows in sources if d in rows}
+            values={rows[d] for rows,_ in sources if d in rows}
             if not sources:
                 bucket="no_matched_month"
             elif not values:
@@ -115,6 +115,8 @@ def review(gaps,root,*,on_target=None):
             remaining+=int(bucket!="valid_candidate")
         if on_target is not None:
             on_target(s,m,dict(local),len(sources))
+        if on_sources is not None:
+            on_sources(s,m,dict(local),sorted(h for _,h in sources))
         if remaining:
             pending.append(remaining)
     if sum(outcomes.values())!=sum(map(len,targets.values())):
