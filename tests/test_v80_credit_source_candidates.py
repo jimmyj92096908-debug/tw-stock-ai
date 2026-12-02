@@ -39,6 +39,14 @@ class CreditCandidates(unittest.TestCase):
         self.assertIsNone(ratio(None,10))
         self.assertEqual(ratio(0,10),"0.00000000")
         self.assertEqual(ratio(8,10,True),"-0.20000000")
+    def test_ratio_canonical_small_values(self):
+        self.assertEqual(ratio(1,10**8),"0.00000001")
+        self.assertEqual(ratio(1,10**9),"0.00000000")
+        self.assertEqual(ratio(10**9-1,10**9,True),"0.00000000")
+        self.assertEqual(ratio(10**8-1,10**8,True),"-0.00000001")
+        self.assertEqual(ratio(100,100,True),"0.00000000")
+        self.assertEqual(ratio(1,3),"0.33333333")
+        self.assertEqual(ratio(10,1),"10.00000000")
     def test_twse(self):
         a,m=parse("twse",twbody(),{"2330":"twse","2317":"twse","8937":"tpex"})
         self.assertEqual(a[0]["values"],["0.55000000","0.20000000","0.18181818","0.10000000","-0.20000000"])
