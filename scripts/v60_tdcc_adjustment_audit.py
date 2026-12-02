@@ -59,16 +59,28 @@ def replay(raw,receipt,prior,roster):
         "newly_admitted_rows":0,"approved_training_rows":0,"model_fit_runs":0,"http_requests":0,
         "production_neon_writes":0,"line_messages_sent":0,"model_release":"BLOCKED","trade_authorized":False}
 
+def validate_paths(root,output):
+    """Existing inputs must be ordinary paths; only a new output leaf may be absent."""
+    folder=root/"v51-tdcc-probe-first"
+    inputs=(folder/"source.csv",folder/"receipt.json",folder/"report.json")
+    if (output.parent.resolve()!=root.resolve() or output.suffix!=".json"
+        or any(td._is_reparse(x) or not x.is_dir() for x in (root,*root.parents,folder))
+        or any(td._is_reparse(x) or not x.is_file() for x in inputs)):
+        raise ValueError("TDCC_REPLAY_PATH")
+    # lstat sees dangling symlinks and Windows reparse points too. Only ENOENT
+    # at the new leaf is allowed. write_json still opens exclusively with x.
+    try:
+        output.lstat()
+    except FileNotFoundError:
+        return folder
+    raise ValueError("TDCC_REPLAY_PATH")
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for n in ("root","vault","output"):
         p.add_argument("--"+n,type=Path,required=True)
     a=p.parse_args()
-    folder=a.root/"v51-tdcc-probe-first"
-    paths=(a.root,*a.root.parents,folder,folder/"source.csv",folder/"receipt.json",folder/"report.json",a.output)
-    if (a.output.parent.resolve()!=a.root.resolve() or a.output.suffix!=".json" or a.output.exists()
-        or any(td._is_reparse(x) or x.is_symlink() for x in paths)):
-        raise ValueError("TDCC_REPLAY_PATH")
+    folder=validate_paths(a.root,a.output)
     from scripts.twse_archive_key_vault import load_archive_key_hex
     secret=td.secret_from_key(load_archive_key_hex(a.vault))
     try:

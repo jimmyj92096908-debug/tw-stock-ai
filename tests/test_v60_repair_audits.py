@@ -1,4 +1,7 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from datetime import datetime
 from decimal import Decimal
 import numpy as np
@@ -48,3 +51,52 @@ class RepairAudits(unittest.TestCase):
             a.path_defects(b,0,5,list("abcdef"))
         with self.assertRaisesRegex(ValueError,"GAP_PATH_SHAPE"):
             a.path_defects(b,1,5,list("abcdef"))
+
+    def test_new_output_path_and_exclusive_write(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            folder=root/"v51-tdcc-probe-first"
+            folder.mkdir()
+            for name in ("source.csv","receipt.json","report.json"):
+                (folder/name).write_bytes(b"fixture")
+            out=root/"new.json"
+            self.assertEqual(t.validate_paths(root,out),folder)
+            self.assertFalse(out.exists())
+            t.write_json(out,{"ok":True})
+            before=out.read_bytes()
+            with self.assertRaisesRegex(ValueError,"TDCC_REPLAY_PATH"):
+                t.validate_paths(root,out)
+            with self.assertRaises(FileExistsError):
+                t.write_json(out,{"ok":False})
+            self.assertEqual(out.read_bytes(),before)
+            with self.assertRaisesRegex(ValueError,"TDCC_REPLAY_PATH"):
+                t.validate_paths(root,folder/"wrong.json")
+
+    def test_output_link_and_permission_fail_closed(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            folder=root/"v51-tdcc-probe-first"
+            folder.mkdir()
+            for name in ("source.csv","receipt.json","report.json"):
+                (folder/name).write_bytes(b"fixture")
+            out=root/"new.json"
+            original=Path.lstat
+            def fake(path,*args,**kwargs):
+                if path==out:
+                    # Simulate any existing leaf, including a dangling link or junction,
+                    # without requiring Windows developer mode or symlink privileges.
+                    return original(folder/"source.csv",*args,**kwargs)
+                return original(path,*args,**kwargs)
+            with patch.object(Path,"lstat",fake):
+                with self.assertRaisesRegex(ValueError,"TDCC_REPLAY_PATH"):
+                    t.validate_paths(root,out)
+            def denied(path,*args,**kwargs):
+                if path==out:
+                    raise PermissionError("denied")
+                return original(path,*args,**kwargs)
+            with patch.object(Path,"lstat",denied):
+                with self.assertRaises(PermissionError):
+                    t.validate_paths(root,out)
+            (folder/"source.csv").unlink()
+            with self.assertRaises(FileNotFoundError):
+                t.validate_paths(root,out)
