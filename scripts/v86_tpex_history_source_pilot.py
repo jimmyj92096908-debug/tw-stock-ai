@@ -28,6 +28,48 @@ PARENT="v85-credit-continuity-20261203-124553-728.v51seed"
 PIN="780acb06c11d1472e618a03ee8546cc56e964b6f66c099d63b8e2dff263f39a8"
 SIZE=56205
 MAX=v84.credit.MAX
+PARTIAL="v86-tpex-history-source-20261203-125026-345.v51seed"
+PARTIAL_SHA="644d2c03eb918a029e9b1f02306407f057d1cd5885334dc232994e16aa74e490"
+CONTROL_SHA="8932a19e8023b4ad1487bd4b6f73625a0f45279b841b2d326e3b344859dbbb47"
+CONTROL_SIZE=107523
+
+def check_status(obj):
+    if "stat" not in obj:
+        return "ABSENT_LEGACY"
+    require(isinstance(obj["stat"],str) and obj["stat"] in ("OK","ok"),"SOURCE_STATUS")
+    return obj["stat"]
+
+def cached_control(root,secret,proof):
+    p=root/PARTIAL
+    meta=file_meta(root,p,MAX_STATE+100)
+    raw=v85.safe_read(p,MAX_STATE+100)
+    require(meta["sha256"]==PARTIAL_SHA and meta["bytes"]==2425
+            and len(raw)==2425 and hashlib.sha256(raw).hexdigest()==PARTIAL_SHA,"V86_PARTIAL_PIN")
+    obj=open_state(raw,hmac.digest(secret,b"V86 TPEx history source pilot v1","sha256"))
+    report=obj["report"]
+    require(obj["schema"]=="V86_TPEX_HISTORY_SOURCE_PILOT_V1" and obj["research_only"] is True
+            and report["status"]=="V86_TPEX_HISTORY_SOURCE_PILOT_PARTIAL_BLOCKED"
+            and report["v85_parent"]==proof and report["http_request_attempts"]==1
+            and report["date_bound_source_shapes"]==0 and len(report["source_receipts"])==1
+            and report["model_release"]=="BLOCKED" and report["trade_authorized"] is False
+            and report["approved_training_rows"]==report["candidate_rows"]==0,"V86_PARTIAL_SCOPE")
+    receipt=report["source_receipts"][0]
+    url,params=job("credit",DATES[0])
+    require(receipt["requested_date"]==DATES[0] and receipt["kind"]=="credit"
+            and receipt["url"]==url and receipt["params"]==params
+            and receipt["status"]=="BLOCKED" and receipt["error_code"]=="SOURCE_STATUS"
+            and receipt["sha256"]==CONTROL_SHA and receipt["bytes"]==CONTROL_SIZE,"CONTROL_RECEIPT")
+    folder=root/(p.stem+"-sources")
+    require(v85.read_json(folder/"report.json")=={**report,"archive":meta}
+            and v85.read_json(folder/(DATES[0]+"-credit.receipt.json"))==receipt,"CONTROL_RECEIPT_PARITY")
+    data=v85.safe_read(folder/(DATES[0]+"-credit.json"),MAX)
+    require(len(data)==CONTROL_SIZE and hashlib.sha256(data).hexdigest()==CONTROL_SHA,"CONTROL_RAW_PIN")
+    obj=json.loads(data.decode("utf-8-sig"))
+    require(shape(obj)==receipt["source_shape"],"CONTROL_SHAPE_PARITY")
+    stamp=datetime.fromisoformat(receipt["captured_at_utc"])
+    require(stamp.utcoffset() is not None and stamp.astimezone(v84.credit.TW).date().isoformat()>DATES[0],"CONTROL_TIME")
+    return data,receipt["captured_at_utc"]
+
 
 def job(kind,d):
     require(kind in KINDS and d in DATES,"JOB_SCOPE")
@@ -131,6 +173,7 @@ def run(root,supplement,secret,out):
     require(tuple(cal[-5:])==v84.DATES and DATES[1] in cal,"PILOT_CALENDAR")
     require(datetime.now(v84.credit.TW).date()>date.fromisoformat(DATES[0]),"TIME_GATE")
     proof=parent(root,secret)
+    cached,cache_stamp=cached_control(root,secret,proof)
     folder=root/(out.stem+"-sources")
     folder.mkdir(exist_ok=False)
     receipts=[]
@@ -138,15 +181,18 @@ def run(root,supplement,secret,out):
     failure=None
     for d in DATES:
         for k in KINDS:
-            if attempts:
-                time.sleep(5)
-            attempts+=1
+            reuse=(d,k)==(DATES[0],"credit")
+            if not reuse:
+                if attempts:
+                    time.sleep(5)
+                attempts+=1
             url,params=job(k,d)
             receipt={"requested_date":d,"kind":k,"url":url,"params":params}
             name=d+"-"+k
             try:
-                raw=fetch(k,d)
-                stamp=datetime.now(timezone.utc).isoformat()
+                raw=cached if reuse else fetch(k,d)
+                stamp=cache_stamp if reuse else datetime.now(timezone.utc).isoformat()
+                receipt["reused_pinned_capture"]=reuse
                 p=folder/(name+".json")
                 with p.open("xb") as f:
                     f.write(raw)
@@ -154,8 +200,8 @@ def run(root,supplement,secret,out):
                 receipt.update(captured_at_utc=stamp,bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())
                 obj=json.loads(raw.decode("utf-8-sig"))
                 receipt["source_shape"]=shape(obj)
-                if "stat" in obj:
-                    require(obj["stat"]=="OK","SOURCE_STATUS")
+                receipt["source_stat"]=obj.get("stat") if isinstance(obj.get("stat"),str) and len(obj["stat"])<=80 else None
+                receipt["status_gate"]=check_status(obj)
                 receipt.update(validate_shape(receipt["source_shape"],d))
                 receipt["status"]="DATE_BOUND_SHAPE_CAPTURED"
             except Exception as e:
@@ -172,7 +218,8 @@ def run(root,supplement,secret,out):
     passed=sum(r["status"]=="DATE_BOUND_SHAPE_CAPTURED" for r in receipts)
     report={"status":"V86_TPEX_HISTORY_SOURCE_PILOT_COMPLETE" if passed==4 else "V86_TPEX_HISTORY_SOURCE_PILOT_PARTIAL_BLOCKED",
             "v85_parent":proof,"dates":list(DATES),"control_date":DATES[0],"historical_reference_date":DATES[1],
-            "http_request_attempts":attempts,"date_bound_source_shapes":passed,
+            "http_request_attempts":attempts,"prior_capture_http_attempts":1,"reused_control_archive_sha256":PARTIAL_SHA,
+            "date_bound_source_shapes":passed,
             "source_receipts":receipts,"first_failure":failure,
             "date_bound_shape_not_semantic_validation":True,"column_mapping_approved":False,
             "control_value_parity_verified":False,"candidate_rows":0,"factor_numeric_counts":{},
@@ -196,7 +243,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for n in ("root","calendar-supplement","vault","output"):
         p.add_argument("--"+n,type=Path,required=True)
-    p.add_argument("--retrieve-four",action="store_true",required=True)
+    p.add_argument("--resume-three",action="store_true",required=True)
     a=p.parse_args()
     root,out=a.root.absolute(),a.output.absolute()
     require(out.parent==root and out.suffix==".v51seed" and not out.exists() and not out.is_symlink()
