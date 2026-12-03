@@ -51,14 +51,25 @@ def tw_table(raw):
     require(len(set(t["fields"]))==len(t["fields"]),"FIELD_DUPLICATE")
     return t
 
+def tw_attention_date(value):
+    # TWSE notice report displays ROC dates with dots, unlike disposal
+    # and TPEx. Keep the other source parsers unchanged.
+    require(isinstance(value,str) and re.fullmatch(r"[0-9]{3}([./])[0-9]{2}\1[0-9]{2}",value),"TW_ATTENTION_ROC_DATE")
+    return prior.roc(value.replace(".","/"))
+
 def tw_attention(raw,a,b,fields):
     t=tw_table(raw)
     require(tuple(t["fields"])==fields,"TW_ATTENTION_FIELD_DRIFT")
     di=next(fields.index(k) for k in TW_ATTENTION_DATES if k in fields)
     si=fields.index("證券代號")
     days={};pairs=set();eligible=0
-    for row in t["data"]:
-        d=prior.roc(row[di])
+    for i,row in enumerate(t["data"]):
+        try:
+            d=tw_attention_date(row[di])
+        except ValueError:
+            print("TW_ATTENTION_DATE_REVIEW "+json.dumps({"row_index":i,
+                "value_type":type(row[di]).__name__,"value":str(row[di])[:100]},ensure_ascii=False),flush=True)
+            raise
         require(a<=d<=b,"ATTENTION_DATE_OUTSIDE")
         sid=row[si]
         require(isinstance(sid,str) and bool(re.fullmatch(r"[0-9A-Z]+",sid)),"ATTENTION_CODE")
@@ -95,6 +106,11 @@ def baseline(folder,recent):
             f=tuple(tw_table(raw)["fields"])
             require(fields is None or f==fields,"TW_ATTENTION_PILOT_DRIFT")
             fields=f
+            t=tw_table(raw)
+            di=next(fields.index(k) for k in TW_ATTENTION_DATES if k in fields)
+            print("TW_ATTENTION_DATE_SAMPLE "+json.dumps({
+                "start":x["start"],"end":x["end"],
+                "samples":[str(row[di])[:100] for row in t["data"][:3]]},ensure_ascii=False),flush=True)
             tw_attention(raw,x["start"],x["end"],fields)
     require(fields is not None,"TW_ATTENTION_FIELDS")
     report=prior.decode(p.read_bounded(recent/"report.json",p.MAX))
