@@ -79,7 +79,7 @@ def _simulate(calendar,rows,signals,market,stock_id,start_date,end_date,
         if x["regime"] in ENTRY:
             stop=wave.number(x["structural_stop"])
             limit=wave.number(x["entry_cap"])
-            if stop>=limit:
+            if stop>=limit or (d in lookup and stop>=lookup[d][0].close):
                 raise ValueError("SIGNAL_GEOMETRY")
         sig[d]=x
     cash=initial; qty=0; cost=D(0); realized=D(0); total_cost=D(0)
@@ -94,6 +94,7 @@ def _simulate(calendar,rows,signals,market,stock_id,start_date,end_date,
                 "cash":str(cash),"remaining_cost_basis":str(cost),"realized_net_pnl":str(realized),
                 "modeled_costs":str(total_cost),"ending_marked_nav":None if nav is None else str(nav),
                 "marked_net_return":None if nav is None else str(nav/initial-1),
+                "open_marks_exclude_future_exit_costs":True,
                 "open_position_censored":qty>0,"signal_on_final_day_unexecuted":pending is not None,
                 "policy":policy,"risk_budget_is_modeled_not_loss_guarantee":True,
                 "signal_authenticity_verified":False,"fillability_is_assumed_not_verified":True,
@@ -121,7 +122,7 @@ def _simulate(calendar,rows,signals,market,stock_id,start_date,end_date,
                 return ("EXIT",d,x)
             if state in WARN and not reduced and qty>1:
                 return ("REDUCE",d,x)
-            if state=="CONTINUATION_BREAKOUT_CANDIDATE" and stage<len(steps) and not reduced and history[-1].close>last_buy:
+            if state=="CONTINUATION_BREAKOUT_CANDIDATE" and stage<len(steps) and not reduced and history[-1].close>last_buy and qty*history[-1].close*(1-sl)*(1-sc)>cost:
                 return ("ADD",d,x)
         elif state in ENTRY and (last_exit is None or i-last_exit>=cooldown):
             return ("ENTRY",d,x)
@@ -157,7 +158,7 @@ def _simulate(calendar,rows,signals,market,stock_id,start_date,end_date,
                 # Add cannot lower the existing stop or average down.
                 effective=proposed if kind=="ENTRY" else max(stop,proposed)
                 paid=b.open*(1+sl)*(1+bc)
-                if effective<b.open and paid<=limit and (kind=="ENTRY" or b.open>last_buy):
+                if effective<b.open and paid<=limit and (kind=="ENTRY" or (b.open>last_buy and qty*b.open*(1-sl)*(1-sc)>cost)):
                     liquidation=effective*(1-sl)*(1-sc)
                     existing_risk=qty*max(D(0),b.open-liquidation)
                     unit_risk=paid-liquidation
