@@ -97,6 +97,14 @@ class MatchedSwing(unittest.TestCase):
         self.assertEqual(s["arms"]["fixed_stop"]["realized"],0)
         self.assertIsNone(s["arms"]["fixed_stop"]["realized_win_rate"])
         self.assertEqual(D(s["arms"]["hold20"]["mean_paired_delta_vs_hold20"]),0)
+    def test_giveback_excludes_exit_day_high(self):
+        c,r=fixture()
+        r[20]["high"]=150
+        r[21]["high"]=200
+        a=run(c,r)
+        self.assertEqual(D(a["arms"]["fixed_target"]["known_preexit_high_giveback_fraction"]),0)
+        self.assertAlmostEqual(float(a["arms"]["percent10"]["known_preexit_high_giveback_fraction"]),1/3)
+        self.assertIsNotNone(v.summarize([a])["arms"]["percent10"]["mean_known_preexit_high_giveback"])
     def test_invalid_geometry_and_window(self):
         c,r=fixture()
         with self.assertRaisesRegex(ValueError,"ENTRY_GEOMETRY"):
