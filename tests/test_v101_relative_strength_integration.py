@@ -97,6 +97,16 @@ class RelativeStrength(unittest.TestCase):
             run(c,s,r,m,u+u[:1])
         with self.assertRaisesRegex(ValueError,"STOCK_SCOPE"):
             run(c,s+s[:1],r,m,u)
+    def test_mixed_reference_source(self):
+        c,s,r,m,u=fixture()
+        r[0]["source"]="another"
+        with self.assertRaisesRegex(ValueError,"BENCHMARK_SOURCE_MIX"):
+            run(c,s,r,m,u)
+    def test_old_membership_conflict_after_newer(self):
+        c,s,r,m,u=fixture()
+        newer={**m[0],"effective_date":c[-1],"observed_date":c[-1]}
+        with self.assertRaisesRegex(ValueError,"MEMBERSHIP_CONFLICT"):
+            run(c,s,r,[newer]+m+[{**m[0],"sector":"other"}],u)
     def test_no_false_release(self):
         a=run(*fixture())
         self.assertFalse(a["historical_availability_verified"])
