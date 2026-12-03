@@ -19,6 +19,8 @@ FIRST="2021-11-23"; LAST="2026-11-27"
 MAX_REQUESTS=12
 MAX_STORE=2*1024**3
 STORE="v107d-notice-history"
+TW_ATTENTION_DATES=("公告日期","公布日期","日期")
+TW_ATTENTION_ANCHORS={"證券代號","證券名稱","累計次數","注意交易資訊","收盤價","本益比"}
 
 def months():
     return [f"{y:04d}-{m:02d}" for y in range(2021,2027) for m in range(1,13)
@@ -42,7 +44,8 @@ def tw_table(raw):
     obj=prior.decode(raw)
     ts=[t for t in [obj,*obj.get("tables",[])] if "fields" in t and "data" in t]
     matches=[t for t in ts if "證券代號" in t["fields"] and
-             sum(x in t["fields"] for x in ("公告日期","公布日期"))==1]
+             sum(x in t["fields"] for x in TW_ATTENTION_DATES)==1 and
+             ("日期" not in t["fields"] or TW_ATTENTION_ANCHORS.issubset(t["fields"]))]
     require(len(matches)==1,"TW_ATTENTION_SCHEMA_REVIEW")
     t=matches[0]
     require(len(set(t["fields"]))==len(t["fields"]),"FIELD_DUPLICATE")
@@ -51,7 +54,7 @@ def tw_table(raw):
 def tw_attention(raw,a,b,fields):
     t=tw_table(raw)
     require(tuple(t["fields"])==fields,"TW_ATTENTION_FIELD_DRIFT")
-    di=next(fields.index(k) for k in ("公告日期","公布日期") if k in fields)
+    di=next(fields.index(k) for k in TW_ATTENTION_DATES if k in fields)
     si=fields.index("證券代號")
     days={};pairs=set();eligible=0
     for row in t["data"]:
@@ -84,6 +87,11 @@ def baseline(folder,recent):
         if (x["market"],x["kind"])==("twse","attention"):
             raw=p.read_bounded(folder/("twse-attention-"+x["start"]+".raw"),p.MAX)
             require(p.sha(raw)==x["sha256"],"BASELINE_HASH")
+            # Print only bounded public schema evidence before validation so
+            # a future drift is diagnosable without another source request.
+            print("TW_ATTENTION_BASELINE "+json.dumps({"start":x["start"],"end":x["end"],
+                "tables":[{"title":t["title"],"fields":t["fields"],"row_count":t["row_count"]}
+                          for t in x["profile"]["tables"]]},ensure_ascii=False),flush=True)
             f=tuple(tw_table(raw)["fields"])
             require(fields is None or f==fields,"TW_ATTENTION_PILOT_DRIFT")
             fields=f
