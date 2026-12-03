@@ -98,7 +98,9 @@ def analyze(calendar,rows,*,as_of,market,stock_id,benchmarks=(),membership=(),
         ce=chip.analyze(cal,as_of,market,stock_id,current_chip,previous_chip) if i>0 else None
         if i==0 and (current_chip is not None or previous_chip is not None):
             raise ValueError("LAG_HISTORY")
-        chip_warning=None if ce is None else True if ce["warnings"] else None if ce["missing_core_fields"] else False
+        chip_warning=None if ce is None else any3(*(ce["flags"][k] for k in (
+            "joint_positive_to_negative20","selling_with_margin_surge",
+            "lending_balance_surge","margin_short_balance_surge")))
         rv=ve.get("relative_volume")
         f={"support_close_broken":broken,"support_intraday_breached":intraday,
            "prior_support_close_broken":prior_broken,"support_intact":all3(None if intraday is None else not intraday,None if prior_broken is None else not prior_broken),
