@@ -98,12 +98,15 @@ def compare(days,cal,start,end,h):
             "last_training_exit":cal[train[-1][0]+h] if train else None,
             "scheduled_windows":len(schedule),"signal_dates":[cal[i] for i in schedule],
             "scheduled_label_rows":sum(int(np.isfinite(days[i][:,col]).sum()) for i in schedule),
+            "label_eligible_windows":sum(int(np.isfinite(days[i][:,col]).sum())>=10 for i in schedule),
             "model_fit_runs":0}
     blockers=[]
     if len(train)<MIN_TRAIN_DATES or n<MIN_TRAIN_ROWS:
         blockers.append("INSUFFICIENT_TRAINING")
     if len(schedule)<MIN_EVAL_WINDOWS:
         blockers.append("INSUFFICIENT_NONOVERLAP_WINDOWS")
+    if result["label_eligible_windows"]<MIN_EVAL_WINDOWS:
+        blockers.append("INSUFFICIENT_LABEL_ELIGIBLE_WINDOWS")
     if blockers:
         return {**result,"status":"RESEARCH_SAMPLE_GATE_BLOCKED","blockers":blockers}
     models={name:fit(train,h,width) for name,width in MODELS.items()}
@@ -152,7 +155,7 @@ def run(root,supplement,key_hex,parent):
     cal=list(refresh.V88.load_frozen_calendar(root,supplement))
     p=Matched(cal)
     report=refresh.run(root,supplement,key_hex,on_complete=p.receive)
-    require(report==expected,"V93_SNAPSHOT_PARITY")
+    require(json.dumps(report,sort_keys=True,allow_nan=False)==json.dumps(expected,sort_keys=True,allow_nan=False),"V93_SNAPSHOT_PARITY")
     days=p.finish(report)
     results=[]
     for year in ("2025","2026"):
