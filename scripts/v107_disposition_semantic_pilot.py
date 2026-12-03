@@ -5,7 +5,7 @@ time, no absence inference, no admission to V105B as verified observations.
 """
 import argparse
 from collections import Counter
-from datetime import datetime,timezone
+from datetime import date,datetime,timezone
 from pathlib import Path
 import json
 import re
@@ -51,8 +51,13 @@ def measures(text):
             "full_credit_collateral_text_observed":True if re.search(r"收足融資自備款或融券保證金",t) else None,
             "exceptions_and_actual_execution_not_verified":True}
 
-def parse(m,raw,start,end):
-    require(m in ("twse","tpex") and (start,end) in p.WINDOWS,"SCOPE")
+def parse(m,raw,start,end,*,history=False):
+    require(m in ("twse","tpex"),"SCOPE")
+    if history:
+        a,b=date.fromisoformat(start),date.fromisoformat(end)
+        require(a.isoformat()==start and b.isoformat()==end and 0<=(b-a).days<=30 and a.month==b.month and a.year==b.year and "2021-11-23"<=start<=end<="2026-11-27","HISTORY_SCOPE")
+    else:
+        require((start,end) in p.WINDOWS,"SCOPE")
     obj=prior.decode(raw)
     require(obj.get("stat") in ("OK","ok"),"SOURCE_STATUS")
     if m=="twse":
