@@ -30,12 +30,16 @@ class TrendEntry(unittest.TestCase):
     def test_gap_partial_and_full_fill(self):
         a=rows([100,110,106])
         g=v.gaps(v.wave.validate(a))
-        self.assertEqual(g,[{"date":a[1]["date"],"kind":"up","lower":"101","upper":"105"}])
+        self.assertEqual(g,[
+            {"date":a[1]["date"],"kind":"up","lower":"101","upper":"105"},
+            {"date":a[2]["date"],"kind":"down","lower":"107","upper":"109"}])
         a.append(rows([100])[0]|{"date":"2024-01-04"})
         self.assertFalse(any(x["kind"]=="up" for x in v.gaps(v.wave.validate(a))))
     def test_down_gap_remnant(self):
         a=rows([110,100,104])
-        self.assertEqual(v.gaps(v.wave.validate(a)),[{"date":a[1]["date"],"kind":"down","lower":"105","upper":"109"}])
+        self.assertEqual(v.gaps(v.wave.validate(a)),[
+            {"date":a[1]["date"],"kind":"down","lower":"105","upper":"109"},
+            {"date":a[2]["date"],"kind":"up","lower":"101","upper":"103"}])
     def test_entry_cap(self):
         self.assertEqual(v.entry_geometry(90,120),D(100))
         with self.assertRaisesRegex(ValueError,"ENTRY_GEOMETRY"):
