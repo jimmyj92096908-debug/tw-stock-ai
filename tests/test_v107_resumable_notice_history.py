@@ -43,6 +43,20 @@ class MonthlyHistory(unittest.TestCase):
         raw=tw([[1,"2330","台積電",1,"測試","112/03/06","500","20","112/03/06"]],fields)
         with self.assertRaisesRegex(ValueError,"TW_ATTENTION_SCHEMA_REVIEW"):
             v.tw_table(raw)
+    def test_dotted_roc_attention_date(self):
+        fields=("編號","證券代號","證券名稱","累計次數","注意交易資訊","日期","收盤價","本益比")
+        raw=tw([[1,"2330","台積電",1,"測試","112.03.06","500","20"]],fields)
+        x=v.tw_attention(raw,"2023-03-01","2023-03-31",fields)
+        self.assertEqual(x["rows_by_announcement_date"],{"2023-03-06":1})
+        self.assertEqual(v.tw_attention_date("115.11.27"),"2026-11-27")
+    def test_attention_date_strict(self):
+        for x in ("112.03/06","112.02.30","2023.03.06","112.3.06","112.03.06 ",1120306,None):
+            with self.subTest(x=x),self.assertRaises(ValueError):
+                v.tw_attention_date(x)
+        self.assertEqual(v.tw_attention_date("113.02.29"),"2024-02-29")
+    def test_dotted_date_out_of_window(self):
+        with self.assertRaisesRegex(ValueError,"ATTENTION_DATE_OUTSIDE"):
+            v.tw_attention(tw([["2330","112.02.28"]]),"2023-03-01","2023-03-31",("證券代號","公告日期"))
     def test_tw_schema_drift(self):
         with self.assertRaisesRegex(ValueError,"TW_ATTENTION_FIELD_DRIFT"):
             v.tw_attention(tw([["2330","112/03/06"]]),"2023-03-01","2023-03-31",("證券代號","公布日期"))
