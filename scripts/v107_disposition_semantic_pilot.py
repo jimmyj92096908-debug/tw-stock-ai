@@ -120,15 +120,19 @@ def run(folder,out,retrieve=False):
     require(parent["verified_raw_receipts"]==7,"PARENT_REPLAY")
     require(shutil.disk_usage(folder.parent).free>=1024**3,"FREE_SPACE")
     out.mkdir(exist_ok=False)
-    results=[]
+    results=[]; failures=[]
     for r in parent["results"]:
         if r["kind"]!="disposition":continue
         m,a,b=r["market"],r["start"],r["end"]
         raw=p.read_bounded(folder/(m+"-disposition-"+a+".raw"),p.MAX)
         require(p.sha(raw)==r["sha256"],"RAW_HASH")
-        results.append(parse(m,raw,a,b))
+        try:
+            results.append(parse(m,raw,a,b))
+        except Exception as e:
+            failures.append({"market":m,"start":a,"end":b,"error_type":type(e).__name__,
+                "error_code":str(e) if re.fullmatch(r"[A-Z0-9_]+",str(e)) else "REVIEW_REQUIRED"})
     receipt=None
-    if retrieve:
+    if retrieve and not failures:
         a,b=RECENT;url,params=p.job("tpex","disposition",a,b)
         receipt={"market":"tpex","kind":"disposition","start":a,"end":b,"url":url,"params":params}
         try:
@@ -145,7 +149,7 @@ def run(folder,out,retrieve=False):
         p.write_json(out/"recent-receipt.json",receipt)
     report={"status":"V107C_DISPOSITION_CANDIDATE_PILOT_COMPLETE" if len(results)==4 else "V107C_PARTIAL_REPLAY",
         "verified_parent_receipts":7,"results":results,"recent_receipt":receipt,
-        "http_request_attempts":int(retrieve),"historical_coverage_verified":False,
+        "offline_parse_failures":failures,"http_request_attempts":int(receipt is not None),"historical_coverage_verified":False,
         "historical_publication_vintage_verified":False,"historical_roster_verified":False,
         "approved_disposition_rows":0,"approved_training_rows":0,"trade_authorized":False,
         "model_release":"BLOCKED","production_neon_writes":0,"line_messages_sent":0}
@@ -158,7 +162,11 @@ def main():
     ap.add_argument("--output",type=Path,required=True)
     ap.add_argument("--retrieve-one",action="store_true")
     a=ap.parse_args()
-    print(json.dumps(run(a.folder,a.output,a.retrieve_one),ensure_ascii=False,indent=2,allow_nan=False))
+    report=run(a.folder,a.output,a.retrieve_one)
+    summary={**report,"results":[{**{k:v for k,v in x.items() if k not in ("candidates","outside_window_rows")},
+        "outside_window_count":len(x["outside_window_rows"])} for x in report["results"]]}
+    print(json.dumps(summary,ensure_ascii=False,indent=2,allow_nan=False))
+    print(a.output/"report.json")
 
 if __name__=="__main__":
     main()
