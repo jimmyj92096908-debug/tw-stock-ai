@@ -71,9 +71,11 @@ def refresh(cal,done,loader,roster,targets):
 
 def base_counts(daily):
     counts={}
+    seen=set()
     for r in daily:
         k=r["date"],r["market"]
-        require(k not in counts,"DUPLICATE_BASE_DATE_MARKET")
+        require(k not in seen,"DUPLICATE_BASE_DATE_MARKET")
+        seen.add(k)
         if r["base15"]:
             counts[k]=r["base15"]
     return counts
