@@ -1,5 +1,5 @@
 import unittest
-from scripts.v86_tpex_history_source_pilot import DATES,job,normalize_date,shape,validate_shape
+from scripts.v86_tpex_history_source_pilot import DATES,job,normalize_date,shape,validate_shape,check_status
 
 D=DATES[1]
 
@@ -10,6 +10,20 @@ def fixture():
     return {"reportDate":"115/11/23","aaData":rows()}
 
 class TpexHistoryProbe(unittest.TestCase):
+    def test_explicit_success_status(self):
+        for value in ("OK","ok"):
+            self.assertEqual(check_status({"stat":value}),value)
+        self.assertEqual(check_status({}),"ABSENT_LEGACY")
+    def test_error_status_not_accepted(self):
+        for value in ("error","no data","Ok","ok ","",None,True,0):
+            with self.assertRaisesRegex(ValueError,"SOURCE_STATUS"):
+                check_status({"stat":value})
+    def test_success_status_not_date_override(self):
+        obj=fixture()
+        obj["stat"]="ok"
+        self.assertEqual(check_status(obj),"ok")
+        with self.assertRaisesRegex(ValueError,"SOURCE_DATE_MISMATCH"):
+            validate_shape(shape(obj),DATES[0])
     def test_request_dates(self):
         for k in ("credit","sbl"):
             self.assertEqual(job(k,D)[1],{"l":"zh-tw","o":"json","d":"115/11/23"})
