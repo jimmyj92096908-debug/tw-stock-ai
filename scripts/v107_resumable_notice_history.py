@@ -1,0 +1,206 @@
+"""V107D bounded resumable monthly notice research archive.
+Month query coverage is NOT historical completeness or verified availability.
+Public raw bytes remain local. No retries, no model admission.
+"""
+import argparse
+from calendar import monthrange
+from datetime import date,datetime,timezone,timedelta
+import json
+from pathlib import Path
+import re
+import shutil
+import time
+from scripts import v107_disposition_source_pilot as p
+from scripts import v107_disposition_schema_replay as prior
+from scripts import v107_disposition_semantic_pilot as semantic
+
+require=p.require
+FIRST="2021-11-23"; LAST="2026-11-27"
+MAX_REQUESTS=12
+MAX_STORE=2*1024**3
+STORE="v107d-notice-history"
+
+def months():
+    return [f"{y:04d}-{m:02d}" for y in range(2021,2027) for m in range(1,13)
+            if FIRST[:7]<=f"{y:04d}-{m:02d}"<=LAST[:7]]
+
+def bounds(month):
+    require(month in months(),"MONTH_SCOPE")
+    y,m=map(int,month.split("-"))
+    return max(FIRST,month+"-01"),min(LAST,month+f"-{monthrange(y,m)[1]:02d}")
+
+def job(m,k,month):
+    require((m,k) in p.URLS,"JOB_SCOPE")
+    a,b=bounds(month)
+    def fmt(s):
+        d=date.fromisoformat(s)
+        return d.strftime("%Y%m%d") if m=="twse" else f"{d.year-1911:03d}/{d.month:02d}/{d.day:02d}"
+    return p.URLS[m,k],{"startDate":fmt(a),"endDate":fmt(b),"response":"json"}
+
+def tw_table(raw):
+    p.inspect(raw)
+    obj=prior.decode(raw)
+    ts=[t for t in [obj,*obj.get("tables",[])] if "fields" in t and "data" in t]
+    matches=[t for t in ts if "證券代號" in t["fields"] and
+             sum(x in t["fields"] for x in ("公告日期","公布日期"))==1]
+    require(len(matches)==1,"TW_ATTENTION_SCHEMA_REVIEW")
+    t=matches[0]
+    require(len(set(t["fields"]))==len(t["fields"]),"FIELD_DUPLICATE")
+    return t
+
+def tw_attention(raw,a,b,fields):
+    t=tw_table(raw)
+    require(tuple(t["fields"])==fields,"TW_ATTENTION_FIELD_DRIFT")
+    di=next(fields.index(k) for k in ("公告日期","公布日期") if k in fields)
+    si=fields.index("證券代號")
+    days={};pairs=set();eligible=0
+    for row in t["data"]:
+        d=prior.roc(row[di])
+        require(a<=d<=b,"ATTENTION_DATE_OUTSIDE")
+        sid=row[si]
+        require(isinstance(sid,str) and bool(re.fullmatch(r"[0-9A-Z]+",sid)),"ATTENTION_CODE")
+        days[d]=days.get(d,0)+1;pairs.add((d,sid))
+        eligible+=bool(re.fullmatch(r"[1-9][0-9]{3}",sid)) and sid not in ("1589","1808")
+    return {"source_rows":len(t["data"]),"distinct_security_dates":len(pairs),
+        "duplicate_security_date_rows":len(t["data"])-len(pairs),"four_digit_candidates":eligible,
+        "rows_by_announcement_date":days,"observed_dates_in_range":True,
+        "query_date_echo_independently_verified":False}
+
+def parse(m,k,month,raw,fields):
+    a,b=bounds(month)
+    if k=="disposition":
+        x=semantic.parse(m,raw,a,b,history=True)
+        return {k:v for k,v in x.items() if k not in ("candidates","outside_window_rows")} | {"outside_window_count":len(x["outside_window_rows"])}
+    if m=="twse":
+        return tw_attention(raw,a,b,fields)
+    x=prior.attention_scope(prior.decode(raw),a,b)
+    return {"source_rows":x["rows"],**x}
+
+def baseline(folder,recent):
+    old=prior.run(folder)
+    require(old["verified_raw_receipts"]==7,"BASELINE_RECEIPTS")
+    fields=None
+    for x in old["results"]:
+        if (x["market"],x["kind"])==("twse","attention"):
+            raw=p.read_bounded(folder/("twse-attention-"+x["start"]+".raw"),p.MAX)
+            require(p.sha(raw)==x["sha256"],"BASELINE_HASH")
+            f=tuple(tw_table(raw)["fields"])
+            require(fields is None or f==fields,"TW_ATTENTION_PILOT_DRIFT")
+            fields=f
+            tw_attention(raw,x["start"],x["end"],fields)
+    require(fields is not None,"TW_ATTENTION_FIELDS")
+    report=prior.decode(p.read_bounded(recent/"report.json",p.MAX))
+    require(report["status"]=="V107C_DISPOSITION_CANDIDATE_PILOT_COMPLETE" and not report["offline_parse_failures"],"V107C_STATUS")
+    raw=p.read_bounded(recent/"tpex-disposition-2026-11-23.raw",p.MAX)
+    require(p.sha(raw)==report["recent_receipt"]["sha256"]=="3cec5af94033ecadbe2d115530baff554240decbe660421e50310a9396b01524","V107C_RECENT_PIN")
+    semantic.parse("tpex",raw,*p.WINDOWS[1])
+    return fields
+
+def fetch(m,k,month):
+    import requests
+    url,params=job(m,k,month)
+    with requests.get(url,params=params,headers={"User-Agent":"TaiwanStockResearch/1.0","Accept":"application/json"},
+                      timeout=(15,60),allow_redirects=False,stream=True) as r:
+        require(r.status_code==200,"HTTP_STATUS_"+str(r.status_code))
+        raw=bytearray()
+        for chunk in r.iter_content(65536):
+            raw.extend(chunk);require(len(raw)<=p.MAX,"BODY_SIZE")
+    require(bool(raw),"EMPTY_BODY")
+    return bytes(raw)
+
+def usage(store):
+    n=0
+    for x in store.rglob("*"):
+        require(not p._is_reparse(x),"STORE_REPARSE")
+        if x.is_file():n+=x.stat().st_size
+    return n
+
+def identity(m,k,month):
+    u,q=job(m,k,month)
+    return {"market":m,"kind":k,"month":month,"url":u,"params":q}
+
+def read_job(path,m,k,month,fields):
+    require(path.is_dir() and not p._is_reparse(path),"JOB_FOLDER")
+    r=prior.decode(p.read_bounded(path/"receipt.json",p.MAX))
+    require(all(r.get(k)==v for k,v in identity(m,k,month).items()),"JOB_IDENTITY")
+    require(r["status"]=="PARSED","BLOCKED_OR_INCOMPLETE_JOB")
+    raw=p.read_bounded(path/"source.raw",p.MAX)
+    require(len(raw)==r["bytes"] and p.sha(raw)==r["sha256"],"RAW_HASH")
+    t=datetime.fromisoformat(r["captured_at_utc"])
+    require(t.utcoffset()==timedelta(0),"CAPTURE_TIME")
+    require(parse(m,k,month,raw,fields)==r["summary"],"PARSE_REPLAY")
+    return r
+
+def run(root,folder,recent,selected,out):
+    root,folder,recent,out=map(lambda x:Path(x).absolute(),(root,folder,recent,out))
+    require(folder.parent==recent.parent==out.parent==root and out.suffix==".json" and not out.exists(),"PRIVATE_OUTPUT")
+    require(not any(p._is_reparse(x) or not x.is_dir() or (x/".git").exists() for x in (root,folder,recent,*root.parents)),"PRIVATE_ROOT")
+    require(1<=len(selected)<=3 and len(set(selected))==len(selected) and all(x in months() for x in selected),"BATCH_SCOPE")
+    fields=baseline(folder,recent)
+    store=root/STORE
+    store.mkdir(exist_ok=True)
+    require(not p._is_reparse(store),"STORE_REPARSE")
+    lock=store/".lock"
+    lock.mkdir(exist_ok=False)
+    try:
+        expected={f"{month}-{m}-{k}":(m,k,month) for month in months() for m,k in p.URLS}
+        done={};blocked=[];receipts=[]
+        for path in sorted(store.iterdir()):
+            if path==lock:continue
+            require(path.name in expected,"UNRECOGNIZED_STORE_ENTRY")
+            try:
+                done[path.name]=read_job(path,*expected[path.name],fields)
+            except Exception as e:
+                blocked.append({"job":path.name,"error_type":type(e).__name__,"error_code":str(e) if re.fullmatch(r"[A-Z0-9_]+",str(e)) else "REVIEW_REQUIRED"})
+        attempts=0
+        for month in selected:
+            for m,k in p.URLS:
+                name=f"{month}-{m}-{k}"
+                if blocked:break
+                if name in done:continue
+                require(attempts<MAX_REQUESTS,"REQUEST_BUDGET")
+                require(usage(store)+2*p.MAX<=MAX_STORE and shutil.disk_usage(root).free>=1024**3,"STORAGE_GATE")
+                if attempts:time.sleep(5)
+                path=store/name;path.mkdir(exist_ok=False)
+                receipt=identity(m,k,month)
+                attempts+=1
+                try:
+                    raw=fetch(m,k,month)
+                    with (path/"source.raw").open("xb") as f:f.write(raw)
+                    require(p.read_bounded(path/"source.raw",p.MAX)==raw,"RAW_READBACK")
+                    receipt.update(bytes=len(raw),sha256=p.sha(raw),captured_at_utc=datetime.now(timezone.utc).isoformat())
+                    receipt.update(summary=parse(m,k,month,raw,fields),status="PARSED")
+                except Exception as e:
+                    receipt.update(status="BLOCKED",error_type=type(e).__name__,error_code=str(e) if re.fullmatch(r"[A-Z0-9_]+",str(e)) else "REVIEW_REQUIRED")
+                    blocked.append({"job":name,"error_type":receipt["error_type"],"error_code":receipt["error_code"]})
+                p.write_json(path/"receipt.json",receipt)
+                receipts.append(receipt)
+                if receipt["status"]=="PARSED":done[name]=read_job(path,m,k,month,fields)
+                print(name,receipt["status"],flush=True)
+            if blocked:break
+        totals={m+"/"+k:sum(r["market"]==m and r["kind"]==k for r in done.values()) for m,k in p.URLS}
+        report={"status":"V107D_BATCH_BLOCKED" if blocked else "V107D_BATCH_COMPLETE","selected_months":selected,
+            "requested_months_total":len(months()),"total_source_month_jobs":len(expected),
+            "parsed_source_month_jobs":len(done),"parsed_months_by_source":totals,
+            "all_four_parsed_months":sum(all(f"{month}-{m}-{k}" in done for m,k in p.URLS) for month in months()),
+            "http_request_attempts":attempts,"new_receipts":receipts,"blocked":blocked,
+            "store_bytes":usage(store),"max_store_bytes":MAX_STORE,"no_automatic_retries":True,
+            "cross_month_duplicate_events_not_yet_reconciled":True,"raw_receipt_hash_not_independent_authentication":True,
+            "historical_coverage_verified":False,"publication_vintage_verified":False,"historical_roster_verified":False,
+            "approved_disposition_rows":0,"approved_training_rows":0,"model_release":"BLOCKED",
+            "trade_authorized":False,"production_neon_writes":0,"line_messages_sent":0}
+        p.write_json(out,report)
+        return report
+    finally:
+        lock.rmdir()
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    for n in ("root","folder","recent","output"):ap.add_argument("--"+n,type=Path,required=True)
+    ap.add_argument("--month",action="append",required=True)
+    a=ap.parse_args()
+    report=run(a.root,a.folder,a.recent,a.month,a.output)
+    print(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False))
+    print(a.output)
+
+if __name__=="__main__":main()
