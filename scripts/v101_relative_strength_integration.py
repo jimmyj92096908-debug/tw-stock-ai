@@ -25,6 +25,7 @@ def memberships(records,as_of):
     unknown. An explicit null sector removes the previous membership.
     """
     out={}
+    seen={}
     for r in records:
         key=identity(r["market"],r["stock_id"])
         effective=trend.day(r["effective_date"])
@@ -35,8 +36,10 @@ def memberships(records,as_of):
         if effective>as_of or observed>as_of:
             continue
         stamp=(effective,observed)
-        if key in out and stamp==out[key][0] and sector!=out[key][1]:
+        event=(key,stamp)
+        if event in seen and sector!=seen[event]:
             raise ValueError("MEMBERSHIP_CONFLICT")
+        seen[event]=sector
         if key not in out or stamp>out[key][0]:
             out[key]=(stamp,sector)
     return {k:{"sector":v[1],"effective_date":v[0][0],"observed_date":v[0][1]} for k,v in out.items()}
@@ -70,6 +73,9 @@ def index_rows(records,calendar,as_of):
         if d in out[key]:
             raise ValueError("BENCHMARK_DUPLICATE")
         out[key][d]={"date":d,"close":str(close),"observed_date":observed,"source":r["source"]}
+    for series in out.values():
+        if len({r["source"] for r in series.values()})!=1:
+            raise ValueError("BENCHMARK_SOURCE_MIX")
     return {k:[v[d] for d in sorted(v)] for k,v in out.items()}
 
 def midranks(values):
@@ -157,5 +163,7 @@ def analyze(calendar,stocks,benchmarks,membership,*,as_of,expected_roster,min_co
                 "source_authenticity_verified":False,"historical_availability_verified":False,
                 "historical_roster_verified":False,"sector_membership_verified":False,
                 "corporate_actions_verified":False,"price_return_only":True,
+                "sector_reference_uses_as_of_membership_not_continuous_membership":True,
+                "observation_day_not_intraday_cutoff_certification":True,
                 "research_only":True,"approved_training_rows":0,"model_release":"BLOCKED",
                 "trade_authorized":False}
