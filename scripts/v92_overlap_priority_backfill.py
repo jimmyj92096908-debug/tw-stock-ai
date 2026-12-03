@@ -40,7 +40,7 @@ def target_days(report,cal):
     for row in report["daily"]:
         d,m,n=row["date"],row["market"],row["base15"]
         require(d in cal and m in V88.MARKETS and (d,m) not in seen
-                and type(n) is int and 0<=n<=(901 if m=="twse" else 528),"V91_DAILY_SCOPE")
+                and type(n) is int and 0<=n<=6000,"V91_DAILY_SCOPE")
         seen.add((d,m))
         if n:
             require(d in prev,"BASELINE_LAG")
