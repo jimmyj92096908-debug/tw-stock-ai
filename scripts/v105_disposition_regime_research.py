@@ -116,7 +116,7 @@ def snapshot(calendar,market,stock_id,session,cutoff,notices,coverage):
 
 def guard_signal(signal,status,volume_history,calendar):
     """Preserve risk/exit states. Block new risk while restricted or unknown.
-    A contaminated 20-session volume baseline cannot confirm a fresh breakout
+    A contaminated prior-20-session volume baseline cannot confirm a fresh breakout
     or normal pullback. Keep original regime for research and explainability.
     """
     identity=(signal["market"],signal["stock_id"],signal["as_of"])
@@ -126,14 +126,14 @@ def guard_signal(signal,status,volume_history,calendar):
     if cal!=sorted(set(cal)) or signal["as_of"] not in cal:
         raise ValueError("CALENDAR")
     i=cal.index(signal["as_of"])
-    expected=cal[max(0,i-19):i+1]
+    expected=cal[max(0,i-20):i+1]
     history=list(volume_history)
     if [x["session"] for x in history]!=expected or any((x["market"],x["stock_id"])!=identity[:2] for x in history):
         raise ValueError("VOLUME_HISTORY_SCOPE")
     if history[-1]!=status:
         raise ValueError("CURRENT_STATUS_MISMATCH")
     normal=status["state"]=="NORMAL_DISPOSITION_STATUS"
-    clean=len(expected)==20 and all(x["state"]=="NORMAL_DISPOSITION_STATUS" for x in history)
+    clean=len(expected)==21 and all(x["state"]=="NORMAL_DISPOSITION_STATUS" for x in history)
     original=signal["regime"]
     if original not in position.REGIMES:
         raise ValueError("REGIME")
@@ -143,7 +143,8 @@ def guard_signal(signal,status,volume_history,calendar):
     if blocked or unconfirmed:
         guarded["regime"]="UPTREND_UNCONFIRMED"
     guarded.update(original_regime=original,disposition_state=status["state"],
-        new_risk_blocked=blocked,volume_baseline_comparable_by_disposition=clean,
+        new_risk_blocked=blocked,prior20_volume_baseline_comparable_by_disposition=clean,
+        longer_volume_windows_not_certified=True,
         volume_confirmation_requires_review=not clean,
         disposition_alone_forces_exit=False,trade_authorized=False,model_release="BLOCKED")
     return guarded
@@ -155,6 +156,9 @@ def guard_fill(row,status,*,market,stock_id):
     """
     if (market,stock_id,row["date"])!=(status["market"],status["stock_id"],status["session"]):
         raise ValueError("FILL_STATUS_IDENTITY")
+    t=stamp(status["cutoff"])
+    if t>stamp(row["date"]+"T09:00:00+08:00"):
+        raise ValueError("FILL_STATUS_AFTER_OPEN")
     fill=row.get("assumed_fillable",False)
     if type(fill) is not bool:
         raise ValueError("FILL_ASSUMPTION")
