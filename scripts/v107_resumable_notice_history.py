@@ -19,6 +19,8 @@ FIRST="2021-11-23"; LAST="2026-11-27"
 MAX_REQUESTS=12
 MAX_STORE=2*1024**3
 STORE="v107d-notice-history"
+KNOWN_QUARANTINE_JOB="2024-06-tpex-disposition"
+KNOWN_QUARANTINE_SHA="42fe15390876ec14b50e4bfbea6b1f3a4b21f19380796242b1a68fa2bd8343e1"
 TW_ATTENTION_DATES=("公告日期","公布日期","日期")
 TW_ATTENTION_ANCHORS={"證券代號","證券名稱","累計次數","注意交易資訊","收盤價","本益比"}
 
@@ -155,7 +157,53 @@ def read_job(path,m,k,month,fields):
     require(parse(m,k,month,raw,fields)==r["summary"],"PARSE_REPLAY")
     return r
 
-def run(root,folder,recent,selected,out):
+def review_known_quarantine(path):
+    """Replay the one owner-observed failure without changing its receipt.
+    Noncanonical blank-code rows remain unidentified, never normal-trading
+    evidence. A derived subset is checked but not counted as a parsed job.
+    """
+    require(path.name==KNOWN_QUARANTINE_JOB and path.is_dir() and not p._is_reparse(path),"QUARANTINE_SCOPE")
+    r=prior.decode(p.read_bounded(path/"receipt.json",p.MAX))
+    require(all(r.get(k)==v for k,v in identity("tpex","disposition","2024-06").items()),"JOB_IDENTITY")
+    require(r["status"]=="BLOCKED" and r["error_type"]=="ValueError" and r["error_code"]=="PLACEHOLDER_SCHEMA","QUARANTINE_RECEIPT")
+    raw=p.read_bounded(path/"source.raw",p.MAX)
+    require(len(raw)==r["bytes"] and p.sha(raw)==r["sha256"]==KNOWN_QUARANTINE_SHA,"QUARANTINE_HASH")
+    require(datetime.fromisoformat(r["captured_at_utc"]).utcoffset()==timedelta(0),"CAPTURE_TIME")
+    a,b=bounds("2024-06")
+    try:
+        semantic.parse("tpex",raw,a,b,history=True)
+    except ValueError as e:
+        require(str(e)=="PLACEHOLDER_SCHEMA","QUARANTINE_FAILURE_PARITY")
+    else:
+        raise ValueError("QUARANTINE_EXPECTED_FAILURE")
+    obj=prior.decode(raw)
+    require(obj.get("stat") in ("OK","ok") and obj.get("date")=="20240601~20240630","QUARANTINE_RESPONSE")
+    ts=obj.get("tables")
+    require(isinstance(ts,list) and len(ts)==1 and tuple(ts[0]["fields"])==semantic.TP,"QUARANTINE_SCHEMA")
+    rows=ts[0]["data"]
+    require(isinstance(rows,list) and len(rows)<=30000,"QUARANTINE_ROWS")
+    keep=[]; excluded=[]
+    for i,row in enumerate(rows):
+        require(isinstance(row,list) and len(row)==12,"QUARANTINE_WIDTH")
+        if row[2]=="" and not (row[8]=="本日無處置資料" and all(row[j]=="" for j in (3,4,5,6,7,9,10,11))):
+            d=prior.roc(row[1])
+            require(a<=d<=b,"QUARANTINE_DATE")
+            excluded.append({"original_row_index":i,"date":d,"row":row,
+                "classification":"UNIDENTIFIED_BLANK_CODE_NOT_ADMITTED"})
+        else:
+            keep.append(row)
+    require(0<len(excluded)<=31 and len(keep)+len(excluded)==len(rows),"QUARANTINE_CONSERVATION")
+    ts[0]["data"]=keep
+    derived=json.dumps(obj,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8")
+    summary=parse("tpex","disposition","2024-06",derived,())
+    require(summary["source_rows"]==len(keep),"QUARANTINE_SUBSET_COUNT")
+    return {"job":path.name,"original_sha256":r["sha256"],"original_source_rows":len(rows),
+        "quarantined_rows":excluded,"quarantined_row_count":len(excluded),
+        "derived_subset_sha256":p.sha(derived),"derived_subset_summary":summary,
+        "original_receipt_unchanged":True,"counts_as_parsed_job":False,
+        "no_absence_or_normal_trading_inference":True,"historical_coverage_verified":False}
+
+def run(root,folder,recent,selected,out,*,allow_known_quarantine=False):
     root,folder,recent,out=map(lambda x:Path(x).absolute(),(root,folder,recent,out))
     require(folder.parent==recent.parent==out.parent==root and out.suffix==".json" and not out.exists(),"PRIVATE_OUTPUT")
     require(not any(p._is_reparse(x) or not x.is_dir() or (x/".git").exists() for x in (root,folder,recent,*root.parents)),"PRIVATE_ROOT")
@@ -168,11 +216,15 @@ def run(root,folder,recent,selected,out):
     lock.mkdir(exist_ok=False)
     try:
         expected={f"{month}-{m}-{k}":(m,k,month) for month in months() for m,k in p.URLS}
-        done={};blocked=[];receipts=[]
+        done={};blocked=[];receipts=[];quarantined=[]
         for path in sorted(store.iterdir()):
             if path==lock:continue
             require(path.name in expected,"UNRECOGNIZED_STORE_ENTRY")
             try:
+                if allow_known_quarantine and path.name==KNOWN_QUARANTINE_JOB:
+                    quarantined.append(review_known_quarantine(path))
+                    print("KNOWN_QUARANTINE "+json.dumps(quarantined[-1],ensure_ascii=False),flush=True)
+                    continue
                 done[path.name]=read_job(path,*expected[path.name],fields)
             except Exception as e:
                 blocked.append({"job":path.name,"error_type":type(e).__name__,"error_code":str(e) if re.fullmatch(r"[A-Z0-9_]+",str(e)) else "REVIEW_REQUIRED"})
@@ -181,7 +233,7 @@ def run(root,folder,recent,selected,out):
             for m,k in p.URLS:
                 name=f"{month}-{m}-{k}"
                 if blocked:break
-                if name in done:continue
+                if name in done or any(x["job"]==name for x in quarantined):continue
                 require(attempts<MAX_REQUESTS,"REQUEST_BUDGET")
                 require(usage(store)+2*p.MAX<=MAX_STORE and shutil.disk_usage(root).free>=1024**3,"STORAGE_GATE")
                 if attempts:time.sleep(5)
@@ -203,11 +255,12 @@ def run(root,folder,recent,selected,out):
                 print(name,receipt["status"],flush=True)
             if blocked:break
         totals={m+"/"+k:sum(r["market"]==m and r["kind"]==k for r in done.values()) for m,k in p.URLS}
-        report={"status":"V107D_BATCH_BLOCKED" if blocked else "V107D_BATCH_COMPLETE","selected_months":selected,
+        report={"status":"V107D_BATCH_BLOCKED" if blocked else "V107D_BATCH_PARTIAL_QUARANTINE" if quarantined else "V107D_BATCH_COMPLETE","selected_months":selected,
             "requested_months_total":len(months()),"total_source_month_jobs":len(expected),
             "parsed_source_month_jobs":len(done),"parsed_months_by_source":totals,
             "all_four_parsed_months":sum(all(f"{month}-{m}-{k}" in done for m,k in p.URLS) for month in months()),
             "http_request_attempts":attempts,"new_receipts":receipts,"blocked":blocked,
+            "quarantined_source_month_jobs":len(quarantined),"quarantine_reviews":quarantined,
             "store_bytes":usage(store),"max_store_bytes":MAX_STORE,"no_automatic_retries":True,
             "cross_month_duplicate_events_not_yet_reconciled":True,"raw_receipt_hash_not_independent_authentication":True,
             "historical_coverage_verified":False,"publication_vintage_verified":False,"historical_roster_verified":False,
@@ -222,8 +275,9 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     for n in ("root","folder","recent","output"):ap.add_argument("--"+n,type=Path,required=True)
     ap.add_argument("--month",action="append",required=True)
+    ap.add_argument("--continue-with-known-quarantine",action="store_true")
     a=ap.parse_args()
-    report=run(a.root,a.folder,a.recent,a.month,a.output)
+    report=run(a.root,a.folder,a.recent,a.month,a.output,allow_known_quarantine=a.continue_with_known_quarantine)
     print(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False))
     print(a.output)
 
