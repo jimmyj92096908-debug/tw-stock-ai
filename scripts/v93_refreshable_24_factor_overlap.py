@@ -80,7 +80,7 @@ def base_counts(daily):
             counts[k]=r["base15"]
     return counts
 
-def run(root,supplement,key_hex):
+def run(root,supplement,key_hex,*,on_complete=None):
     cal=list(V88.load_frozen_calendar(root,supplement))
     require(len(cal)==1216 and cal==sorted(set(cal)),"CALENDAR")
     raw=V88.v85.safe_read(root/priority.PARENT,4*1024**2)
@@ -116,7 +116,13 @@ def run(root,supplement,key_hex):
     finally:
         lock.rmdir()
     p=base.Overlap(cal,candidates)
-    proof=base.join_run(root,cal,key_hex,on_lag1=p.receive)
+    def receive(m,s,d,source,x,y):
+        p.receive(m,s,d,source,x,y)
+        if on_complete is not None:
+            values=candidates.get(d,{}).get((m,s))
+            if values is not None and all(v is not None for v in values):
+                on_complete(m,s,d,source,x,y,values)
+    proof=base.join_run(root,cal,key_hex,on_lag1=receive if on_complete is not None else p.receive)
     result,meta=p.finish(proof)
     require(base_counts(result["daily"])==base_counts(parent["daily"]),"BASELINE_DAILY_PARITY")
     totals=result["totals"]
