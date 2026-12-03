@@ -112,12 +112,16 @@ def compare(calendar,rows,*,signal_date,end_date,initial_stop,entry_cap,target,
             for n in (5,20):
                 j=cal.index(exit_day) if exit_day else None
                 continuation[str(n)]=enc(max(b.high for b in path if exit_day<b.day<=cal[j+n])/raw-1) if j is not None and j+n<=ei else None
+            known_peak=max([price,raw]+[b.high for b in path if exit_day is None or b.day<exit_day]) if raw is not None else None
+            giveback=None if known_peak is None else 1-raw/known_peak
             result["arms"][name]={"status":reason,"exit_date":exit_day,
                 "realized":realized,"open_censored":a["status"]=="OPEN_CENSORED" and not horizon,
                 "realized_net_return":enc(value) if realized else None,
                 "common_end_net_wealth_return":enc(value),
                 "common_mfe_capture_ratio":enc(capture),
                 "common_mfe_less_net_return":enc(None if value is None else mfe-value),
+                "known_preexit_high_giveback_fraction":enc(giveback),
+                "exit_day_high_excluded_from_giveback":True,
                 "single_position_close_mark_drawdown":enc(drawdown) if value is not None else None,
                 "holding_sessions":cal.index(exit_day or end)-si if value is not None else None,
                 "post_exit_high_vs_exit_price":continuation}
@@ -140,10 +144,21 @@ def summarize(records):
         wins=sum(x>0 for x in realized)
         loss=-sum(x for x in realized if x<0)
         gains=sum(x for x in realized if x>0)
+        def avg(field):
+            x=[D(y[field]) for y in a if y[field] is not None]
+            return enc(sum(x)/len(x)) if x else None
+        follow={}
+        for n in ("5","20"):
+            x=[D(y["post_exit_high_vs_exit_price"][n]) for y in a if y["post_exit_high_vs_exit_price"][n] is not None]
+            follow[n]={"known":len(x),"mean_high_vs_exit":enc(sum(x)/len(x)) if x else None}
         out[arm]={"matched":len(a),"realized":len(realized),"open_censored":sum(x["open_censored"] for x in a),
             "mean_common_end_net_return":enc(sum(values)/len(values)) if values else None,
             "mean_common_mfe_capture":enc(sum(captures)/len(captures)) if captures else None,
             "capture_denominator_count":len(captures),
+            "mean_holding_sessions":avg("holding_sessions"),
+            "mean_single_position_drawdown":avg("single_position_close_mark_drawdown"),
+            "mean_known_preexit_high_giveback":avg("known_preexit_high_giveback_fraction"),
+            "post_exit_continuation":follow,
             "realized_win_rate":enc(D(wins)/len(realized)) if realized else None,
             "realized_profit_factor":enc(gains/loss) if loss else None,
             "mean_paired_delta_vs_hold20":enc(sum(x-D(r["arms"]["hold20"]["common_end_net_wealth_return"]) for x,r in zip(values,matched))/len(values)) if values else None}
