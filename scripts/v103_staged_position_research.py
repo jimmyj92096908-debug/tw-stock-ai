@@ -136,11 +136,19 @@ def _simulate(calendar,rows,signals,market,stock_id,start_date,end_date,
         fill=row.get("assumed_fillable",False)
         if type(fill) is not bool:
             raise ValueError("FILL_ASSUMPTION")
+        buy_fill=row.get("assumed_buy_fillable",fill)
+        sell_fill=row.get("assumed_sell_fillable",fill)
+        new_risk=row.get("new_risk_permitted",True)
+        if any(type(x) is not bool for x in (buy_fill,sell_fill,new_risk)):
+            raise ValueError("SIDE_FILL_ASSUMPTION")
+        # Side-specific evidence may restrict but never override a false base assumption.
+        buy_fill=fill and buy_fill
+        sell_fill=fill and sell_fill
         action=pending; pending=None
         active=stop if qty else None
         # Existing stop at opening precedes any scheduled transaction.
         if qty and b.open<=stop:
-            if not fill:
+            if not sell_fill:
                 return result("UNKNOWN_STOP_FILL",d)
             sell(qty,b.open,d,"STOP_OPEN_GAP")
             action=None
@@ -148,42 +156,45 @@ def _simulate(calendar,rows,signals,market,stock_id,start_date,end_date,
             kind,sd,x=action
             if kind in ("EXIT","REDUCE") and qty:
                 n=qty if kind=="EXIT" else max(1,whole(D(qty)*red))
-                if not fill:
+                if not sell_fill:
                     return result("UNKNOWN_SCHEDULED_SELL_FILL",d)
                 sell(n,b.open,d,kind)
                 reduced=kind=="REDUCE"
             elif kind in ("ENTRY","ADD") and (qty==0)==(kind=="ENTRY"):
-                proposed=wave.number(x["structural_stop"])
-                limit=wave.number(x["entry_cap"])
-                # Add cannot lower the existing stop or average down.
-                effective=proposed if kind=="ENTRY" else max(stop,proposed)
-                paid=b.open*(1+sl)*(1+bc)
-                if effective<b.open and paid<=limit and (kind=="ENTRY" or (b.open>last_buy and qty*b.open*(1-sl)*(1-sc)>cost)):
-                    liquidation=effective*(1-sl)*(1-sc)
-                    existing_risk=qty*max(D(0),b.open-liquidation)
-                    unit_risk=paid-liquidation
-                    n=min(whole(cash/paid),whole((cap-qty*b.open)/paid),
-                          whole((budget-existing_risk)/unit_risk),
-                          whole(steps[0 if kind=="ENTRY" else stage]/paid))
-                    if n:
-                        if not fill:
-                            return result("UNKNOWN_BUY_FILL",d)
-                        if kind=="ENTRY":
-                            campaign+=1; stage=0; reduced=False; peak=b.open
-                            entry_index=len(history)
-                        # The structural stop was supplied on the prior close.
-                        # An accepted ADD may ratchet it at this open only.
-                        stop=effective
-                        cash-=n*paid; cost+=n*paid; qty+=n; stage+=1; last_buy=b.open
-                        total_cost+=n*(paid-b.open)
-                        events.append({"date":d,"signal_date":sd,"action":kind,"shares":n,
-                                       "raw_price":str(b.open),"net_cash":str(-n*paid),"stop":str(stop)})
-                    else:
-                        events.append({"date":d,"signal_date":sd,"action":kind+"_REJECTED_BUDGET"})
+                if not new_risk:
+                    events.append({"date":d,"signal_date":sd,"action":kind+"_BLOCKED_PREOPEN_RISK"})
                 else:
-                    events.append({"date":d,"signal_date":sd,"action":kind+"_REJECTED_OPEN"})
+                    proposed=wave.number(x["structural_stop"])
+                    limit=wave.number(x["entry_cap"])
+                    # Add cannot lower the existing stop or average down.
+                    effective=proposed if kind=="ENTRY" else max(stop,proposed)
+                    paid=b.open*(1+sl)*(1+bc)
+                    if effective<b.open and paid<=limit and (kind=="ENTRY" or (b.open>last_buy and qty*b.open*(1-sl)*(1-sc)>cost)):
+                        liquidation=effective*(1-sl)*(1-sc)
+                        existing_risk=qty*max(D(0),b.open-liquidation)
+                        unit_risk=paid-liquidation
+                        n=min(whole(cash/paid),whole((cap-qty*b.open)/paid),
+                              whole((budget-existing_risk)/unit_risk),
+                              whole(steps[0 if kind=="ENTRY" else stage]/paid))
+                        if n:
+                            if not buy_fill:
+                                return result("UNKNOWN_BUY_FILL",d)
+                            if kind=="ENTRY":
+                                campaign+=1; stage=0; reduced=False; peak=b.open
+                                entry_index=len(history)
+                            # The structural stop was supplied on the prior close.
+                            # An accepted ADD may ratchet it at this open only.
+                            stop=effective
+                            cash-=n*paid; cost+=n*paid; qty+=n; stage+=1; last_buy=b.open
+                            total_cost+=n*(paid-b.open)
+                            events.append({"date":d,"signal_date":sd,"action":kind,"shares":n,
+                                           "raw_price":str(b.open),"net_cash":str(-n*paid),"stop":str(stop)})
+                        else:
+                            events.append({"date":d,"signal_date":sd,"action":kind+"_REJECTED_BUDGET"})
+                    else:
+                        events.append({"date":d,"signal_date":sd,"action":kind+"_REJECTED_OPEN"})
         if qty and b.low<=stop:
-            if not fill:
+            if not sell_fill:
                 return result("UNKNOWN_STOP_FILL",d)
             sell(qty,stop,d,"STOP_TOUCH")
         history.append(b)
