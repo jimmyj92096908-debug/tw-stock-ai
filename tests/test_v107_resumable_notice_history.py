@@ -113,4 +113,63 @@ class MonthlyHistory(unittest.TestCase):
             self.assertFalse(a["trade_authorized"])
             self.assertEqual(a["model_release"],"BLOCKED")
 
+class KnownQuarantine(unittest.TestCase):
+    def fixture(self,root,extra=None):
+        path=root/v.STORE/v.KNOWN_QUARANTINE_JOB
+        path.mkdir(parents=True)
+        rows=[
+            [1,"113/06/03","3362","先進光",1,"113/06/04~113/06/17","連續三次","第一次處置","約每5分鐘撮合一次","100","20","link"],
+            [2,"113/06/05","","","","","","","本日無處置資料","","",""],
+            [3,"113/06/06","","","","","","","未辨識文字","","",""]]
+        if extra is not None:rows.append(extra)
+        raw=json.dumps({"stat":"ok","date":"20240601~20240630","tables":[{"title":"上櫃處置有價證券","fields":list(v.semantic.TP),"data":rows}]},ensure_ascii=False).encode()
+        receipt=v.identity("tpex","disposition","2024-06") | {"status":"BLOCKED","error_type":"ValueError","error_code":"PLACEHOLDER_SCHEMA","bytes":len(raw),"sha256":v.p.sha(raw),"captured_at_utc":"2026-12-03T13:37:59+00:00"}
+        (path/"source.raw").write_bytes(raw)
+        v.p.write_json(path/"receipt.json",receipt)
+        return path,receipt
+    def test_preserves_original_and_unknown_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path,r=self.fixture(Path(tmp))
+            before=(path/"receipt.json").read_bytes()
+            with patch.object(v,"KNOWN_QUARANTINE_SHA",r["sha256"]):
+                x=v.review_known_quarantine(path)
+            self.assertEqual(x["original_source_rows"],3)
+            self.assertEqual(x["quarantined_row_count"],1)
+            self.assertEqual(x["quarantined_rows"][0]["original_row_index"],2)
+            self.assertEqual(x["derived_subset_summary"]["candidate_rows"],1)
+            self.assertFalse(x["counts_as_parsed_job"])
+            self.assertEqual((path/"receipt.json").read_bytes(),before)
+    def test_hash_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path,r=self.fixture(Path(tmp))
+            with self.assertRaisesRegex(ValueError,"QUARANTINE_HASH"):
+                v.review_known_quarantine(path)
+    def test_other_malformed_security_row_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path,r=self.fixture(Path(tmp),[4,"113/06/07","2330","台積電",1,"invalid","reason","measure","content","","",""])
+            with patch.object(v,"KNOWN_QUARANTINE_SHA",r["sha256"]),self.assertRaisesRegex(ValueError,"INTERVAL"):
+                v.review_known_quarantine(path)
+    def test_explicit_continue_does_not_count_quarantine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            path,r=self.fixture(root)
+            folder=root/"pilot";folder.mkdir()
+            recent=root/"recent";recent.mkdir()
+            # No new source interpretation is mocked for the quarantined raw.
+            review=v.review_known_quarantine
+            with patch.object(v,"KNOWN_QUARANTINE_SHA",r["sha256"]),patch.object(v,"baseline",return_value=()),patch.object(v,"fetch",return_value=b"source") as f,patch.object(v.time,"sleep"):
+                observed=review(path)
+                with patch.object(v,"review_known_quarantine",return_value=observed),patch.object(v,"parse",return_value={"source_rows":1}):
+                    a=v.run(root,folder,recent,["2024-06"],root/"r.json")
+                    self.assertEqual(f.call_count,0)
+                    self.assertEqual(a["status"],"V107D_BATCH_BLOCKED")
+                    b=v.run(root,folder,recent,["2024-06"],root/"r2.json",allow_known_quarantine=True)
+                    self.assertEqual(f.call_count,3)
+                    self.assertEqual(b["status"],"V107D_BATCH_PARTIAL_QUARANTINE")
+                    self.assertEqual(b["parsed_source_month_jobs"],3)
+                    self.assertEqual(b["quarantined_source_month_jobs"],1)
+                    self.assertEqual(b["all_four_parsed_months"],0)
+                    self.assertEqual(b["approved_training_rows"],0)
+                    self.assertFalse(b["historical_coverage_verified"])
+
 if __name__=="__main__":unittest.main()
