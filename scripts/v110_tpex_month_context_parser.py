@@ -103,7 +103,7 @@ def run(root,archive,inputs,parent):
     require(r["status"]=="V110H_TPEX_SECTOR_SCHEMA_REVIEW" and r["pilot_months"]==3
         and r["pilot_reference_dates"]==46 and r["pilot_matched_dates"]==0
         and r["model_release"]=="BLOCKED","PARENT_GATE")
-    require(h.run(root,archive,inputs)==r,"V110H_REPLAY_PARITY")
+    require(json.loads(json.dumps(h.run(root,archive,inputs),ensure_ascii=False))==r,"V110H_REPLAY_PARITY")
     ref=h.g.gate(archive)
     cal=sorted({row["date"] for row in ref["rows"]})
     reports=[]
