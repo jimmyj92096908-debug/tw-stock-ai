@@ -42,7 +42,7 @@ class DailyCoverage(unittest.TestCase):
     def test_breakout_invalidation_and_prior_break(self):
         a=np.tile([100,102,99,100],(240,1))
         a[150,2]=80;a[158,1]=120;a[166,2]=95;a[179]=[100,122,99,121]
-        for idx,bar in ((175,[100,102,94,100]),(173,[100,122,99,121])):
+        for idx,bar in ((177,[100,102,94,100]),(173,[100,122,99,121])):
             z=a.copy();z[idx]=bar
             self.assertEqual(g.FastWave(z).status(179),original(z,179))
             self.assertNotEqual(g.FastWave(z).status(179),"FRESH")
