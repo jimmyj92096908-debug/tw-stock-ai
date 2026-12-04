@@ -71,6 +71,27 @@ class Batch(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp)/v.stem(A);save(folder,data=b'{"stat":"no data"}')
             self.assertEqual(v.read_job(folder,A,SRC)["status"],"SCHEMA_REVIEW")
+    def test_batch_resume_and_review(self):
+        ids=list(v.g.PLAN)+[("twse",str(n),"2024-07-01","CASH_DIVIDEND_CANDIDATE") for n in range(3000,7581)]
+        rows=[{"identity":x,"status":"DETAIL_POINTER_ONLY","variants":[{"candidate":{**SRC,"detail_query_date_candidate":x[2]}}]} for x in ids]
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);ledger=root/"ledger";ledger.mkdir()
+            store=root/"v108j-twse-detail-store"
+            calls=[]
+            def fetch(ident):
+                calls.append(ident)
+                return raw(ident) if len(calls)<3 else b"{}"
+            with patch.object(v,"gate",return_value={}),patch.object(v.e,"load",return_value=rows),patch.object(v.shutil,"disk_usage",return_value=type("Disk",(),{"free":2**40})()):
+                a=v.run(root,root/"parent.json",ledger,store,limit=2,fetcher=fetch,pause=lambda _:None)
+                self.assertEqual(a["new_saved_jobs"],2)
+                b=v.run(root,root/"parent.json",ledger,store,limit=2,fetcher=fetch,pause=lambda _:None)
+                self.assertEqual(b["status"],"V108J_BATCH_REVIEW")
+                self.assertEqual(b["prior_saved_jobs"],2)
+                self.assertEqual(b["new_saved_jobs"],1)
+                c=v.run(root,root/"parent.json",ledger,store,limit=2,fetcher=fetch,pause=lambda _:None)
+                self.assertEqual(c["http_request_attempts"],0)
+                self.assertEqual(c["saved_jobs"],3)
+                self.assertEqual(len(calls),3)
     def test_parent_pin(self):
         self.assertRegex(v.PARENT_SHA,r"^[a-f0-9]{64}$")
         with patch.object(v.p,"read_bounded",return_value=b"{}"),self.assertRaisesRegex(ValueError,"PARENT_SHA"):
