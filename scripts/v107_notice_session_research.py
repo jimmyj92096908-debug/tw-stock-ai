@@ -124,10 +124,25 @@ def read_events(path):
     require(len(rows)==OWNER_GROUPS,"EVENT_COUNT")
     return rows
 
+def resolve_calendar(root,supplement=None):
+    # Discover only immediate private archive directories containing the
+    # known calendar cache filename pattern. Never download a replacement.
+    choices=[Path(supplement).absolute()] if supplement is not None else sorted(
+        x for x in root.iterdir() if x.is_dir() and not p._is_reparse(x)
+        and not (x/".git").exists() and any(x.glob("twse-fmtqik-*.response.json")))
+    failures=[]
+    for path in choices:
+        require(path.parent==root and path.is_dir() and not p._is_reparse(path),"CALENDAR_PRIVATE_SCOPE")
+        try:
+            return load_frozen_calendar(root,path),path.name
+        except (ValueError,OSError,KeyError,TypeError) as exc:
+            failures.append(path.name+":"+type(exc).__name__)
+    raise ValueError("FROZEN_CALENDAR_NOT_FOUND: "+",".join(failures))
+
 def run(root,ledger,supplement,out):
-    root,ledger,supplement,out=map(lambda x:Path(x).absolute(),(root,ledger,supplement,out))
+    root,ledger,out=map(lambda x:Path(x).absolute(),(root,ledger,out))
     require(ledger.parent==out.parent==root and not out.exists() and not out.is_symlink(),"PRIVATE_OUTPUT")
-    require(not any(p._is_reparse(x) or not x.is_dir() or (x/".git").exists() for x in (root,ledger,supplement,*root.parents)),"PRIVATE_ROOT")
+    require(not any(p._is_reparse(x) or not x.is_dir() or (x/".git").exists() for x in (root,ledger,*root.parents)),"PRIVATE_ROOT")
     require(shutil.disk_usage(root).free>=1024**3,"FREE_SPACE")
     report=e.prior.decode(p.read_bounded(ledger/"report.json",p.MAX))
     require(report["status"]=="V107E_RETROSPECTIVE_RECONCILIATION_COMPLETE" and report["verified_source_month_jobs"]==244
@@ -139,7 +154,7 @@ def run(root,ledger,supplement,out):
     manifest=json.loads(p.read_bounded(ledger/"manifest.json",p.MAX).decode("utf-8"))
     require(isinstance(manifest,list) and len(manifest)==244 and e.digest(manifest)==OWNER_MANIFEST_SHA,"MANIFEST")
     events=read_events(ledger/"events.jsonl")
-    calendar=load_frozen_calendar(root,supplement)
+    calendar,calendar_source=resolve_calendar(root,supplement)
     out.mkdir(exist_ok=False)
     counts=Counter();markets=Counter();h=hashlib.sha256();size=0
     with (out/"session-candidates.jsonl").open("xb") as f:
@@ -152,7 +167,7 @@ def run(root,ledger,supplement,out):
         for chunk in iter(lambda:f.read(65536),b""):replay.update(chunk)
     require(replay.hexdigest()==h.hexdigest(),"OUTPUT_SHA")
     result={"status":"V107F_RETROSPECTIVE_SESSION_CANDIDATES_COMPLETE","event_identity_groups":len(events),
-        "calendar_sha256":EXPECTED_HASH,"reference_sessions":len(calendar),"tpex_uses_twse_reference_only":True,
+        "calendar_sha256":EXPECTED_HASH,"reference_sessions":len(calendar),"calendar_supplement_directory":calendar_source,"tpex_uses_twse_reference_only":True,
         "sparse_candidate_rows":sum(counts.values()),"state_counts":dict(counts),"rows_by_market":dict(markets),
         "candidate_sha256":h.hexdigest(),"candidate_bytes":size,
         "next_reference_session_is_assumption_not_publication_proof":True,"missing_rows_not_normal_trading":True,
@@ -164,7 +179,8 @@ def run(root,ledger,supplement,out):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    for name in ("root","ledger","supplement","output"):ap.add_argument("--"+name,type=Path,required=True)
+    for name in ("root","ledger","output"):ap.add_argument("--"+name,type=Path,required=True)
+    ap.add_argument("--supplement",type=Path)
     a=ap.parse_args()
     print(json.dumps(run(a.root,a.ledger,a.supplement,a.output),ensure_ascii=False,indent=2,allow_nan=False))
     print(a.output/"report.json")
