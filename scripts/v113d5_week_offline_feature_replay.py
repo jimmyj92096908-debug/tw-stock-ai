@@ -147,7 +147,7 @@ def groups(day,lag,technical,chip,joined):
     return out
 
 def advance_one(records,chip,state,source,cal,day):
-    require(cal[-1]<day and day in DATES[1:],"ADVANCE_DATE")
+    require(day in DATES[1:] and cal[-1]==DATES[DATES.index(day)-1],"ADVANCE_DATE")
     packed=[]
     technical,counts=daily.build_rows(records,source["prices"],source["affected"],cal,
         packed=packed,signal=day,lag=cal[-1])
