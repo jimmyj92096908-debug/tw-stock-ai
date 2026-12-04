@@ -44,7 +44,8 @@ def report(bridge,reason,attempts,seconds,*,simulated):
         "production_neon_writes":0,"line_messages_sent":0,"trade_authorized":False,"model_release":"BLOCKED"}
 
 def run(key,transport,*,seconds=90,clock=lambda:datetime.now(timezone.utc),
-        monotonic=time.monotonic,simulated=True):
+        monotonic=time.monotonic,simulated=True,on_observation=None,
+        should_stop=None,on_disconnecting=None):
     if seconds not in DURATIONS or type(simulated) is not bool:raise ValueError("PROBE_BUDGET")
     if not isinstance(key,str) or not key.strip():raise ValueError("KEY_REQUIRED")
     bridge=c.Bridge();attempts=0;socket=None;reason="DURATION_COMPLETE"
@@ -58,6 +59,8 @@ def run(key,transport,*,seconds=90,clock=lambda:datetime.now(timezone.utc),
         del key
         start=monotonic();last=start;received=0
         while monotonic()-start<seconds and received<MESSAGE_CAP:
+            if should_stop is not None and should_stop():
+                reason="USER_STOP";break
             now=clock()
             if not a.session(now):
                 reason="SESSION_BOUNDARY";break
@@ -69,6 +72,7 @@ def run(key,transport,*,seconds=90,clock=lambda:datetime.now(timezone.utc),
                 if not a.session(now):
                     reason="SESSION_BOUNDARY";break
                 bridge.advance(now)
+                if on_observation is not None:on_observation(bridge,now)
                 if monotonic()-last>=SILENCE_CAP:
                     reason="MESSAGE_TIMEOUT";break
                 continue
@@ -81,6 +85,7 @@ def run(key,transport,*,seconds=90,clock=lambda:datetime.now(timezone.utc),
             received+=1;last=monotonic()
             request=bridge.receive(raw,now)
             if request is not None:socket.send(json.dumps(request))
+            if on_observation is not None:on_observation(bridge,now)
         if received>=MESSAGE_CAP:reason="MESSAGE_CAP"
     except KeyboardInterrupt:
         reason="USER_STOP"
@@ -88,6 +93,9 @@ def run(key,transport,*,seconds=90,clock=lambda:datetime.now(timezone.utc),
         # Never print raw frames, authentication material or exception text.
         reason="PROVIDER_ERROR" if bridge.probe.error_code is not None else "TRANSPORT_OR_SCHEMA_REVIEW"
     finally:
+        if on_disconnecting is not None:
+            try:on_disconnecting(reason)
+            except Exception:reason="OBSERVER_REVIEW"
         if socket is not None:
             try:socket.close(timeout=2)
             except Exception:reason="CLOSE_REVIEW"
