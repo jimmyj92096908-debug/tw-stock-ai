@@ -68,7 +68,11 @@ def parse(raw,month,expected):
     require(isinstance(fields,list) and all(isinstance(x,str) and x.strip() for x in fields)
         and len(set(fields))==len(fields) and isinstance(rows,list) and 1<=len(rows)<=31,"SCHEMA")
     dates=[k for k in ("日期","交易日期") if k in fields]
-    closes=[k for k in ("收盤指數","收市指數","收盤","收盤價") if k in fields]
+    observed_schema=["日期","開市","最高","最低","收市","漲/跌"]
+    # The newly observed alias is valid only in the actual monthly OTC index table.
+    if "收市" in fields:
+        require(fields==observed_schema and table.get("title")=="櫃買指數(月查詢)","OBSERVED_INDEX_SCHEMA")
+    closes=[k for k in ("收盤指數","收市指數","收盤","收盤價","收市") if k in fields]
     require(len(dates)==len(closes)==1,"INDEX_FIELDS")
     out={};boundary=[]
     for row in rows:
@@ -77,6 +81,9 @@ def parse(raw,month,expected):
         require(day[:7]==month and day not in out,"MONTH_OR_DUPLICATE")
         require(datetime.fromisoformat(day).weekday()<5,"WEEKEND")
         price=number(x[closes[0]]);require(price>0,"INDEX_VALUE")
+        if fields==observed_schema:
+            o,h,l=(number(x[k]) for k in ("開市","最高","最低"))
+            require(0<l<=min(o,price)<=max(o,price)<=h,"INDEX_OHLC")
         out[day]=format(price,"f")
     scoped={k:v for k,v in out.items() if "2021-11-23"<=k<="2026-11-27"}
     require(set(scoped)==set(expected),"REFERENCE_DATE_MISMATCH")
