@@ -81,7 +81,16 @@ def parse(m,raw,start,end,*,history=False):
         sid=row[2]
         require(isinstance(sid,str),"CODE")
         if sid=="":
-            require(m=="tpex" and row[8]=="本日無處置資料" and all(row[j]=="" for j in (3,4,5,6,7,9,10,11)),"PLACEHOLDER_SCHEMA")
+            # Owner-observed TPEx display padding affects only the name
+            # column. Preserve all raw fields; require the exact no-new-
+            # notice text and empty remaining fields. Never infer clearance.
+            valid=(m=="tpex" and row[8]=="本日無處置資料" and
+                   isinstance(row[3],str) and not row[3].strip(" ") and
+                   all(row[j]=="" for j in (4,5,6,7,9,10,11)))
+            if not valid:
+                print("DISPOSITION_PLACEHOLDER_REVIEW "+json.dumps(
+                    {"market":m,"row_index":i,"row":row},ensure_ascii=False),flush=True)
+            require(valid,"PLACEHOLDER_SCHEMA")
             require(start<=d<=end,"PLACEHOLDER_DATE")
             placeholders.append(d);continue
         require(bool(re.fullmatch(r"[0-9A-Z]+",sid)),"CODE")
