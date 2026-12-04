@@ -14,8 +14,9 @@ REVIEW=("stale_or_clock_review","duplicate_or_out_of_order","timestamp_review","
 LOOKBACK=5
 
 class Bridge:
-    def __init__(self):
-        self.probe=a.Probe()
+    def __init__(self,symbol=a.SYMBOL,exchange="TWSE",market="TSE"):
+        self.probe=a.Probe(symbol,exchange,market)
+        self.symbol=symbol
         self.bars=None
         self.failed=False
         self.reason=None
@@ -53,14 +54,14 @@ class Bridge:
             if old_subscription is None and self.probe.subscription is not None:
                 # Subscription acknowledgement defines the beginning of
                 # observation; no assumption that the earlier tape is known.
-                self.bars=b.Bars(a.SYMBOL,now.date(),now)
+                self.bars=b.Bars(self.symbol,now.date(),now)
             if self.probe.counts["fresh_trade"]>before["fresh_trade"]:
                 if self.bars is None:raise ValueError("MISSING_BAR_ENGINE")
                 data=json.loads(raw)["data"]
                 stamp=datetime(1970,1,1,tzinfo=timezone.utc)+timedelta(microseconds=data["time"])
                 if self.volume is not None and data["volume"]<self.volume:
                     raise ValueError("CUMULATIVE_VOLUME_REGRESSION")
-                trade=b.Trade(a.SYMBOL,stamp,data["serial"],b.price(data["price"]),data["size"])
+                trade=b.Trade(self.symbol,stamp,data["serial"],b.price(data["price"]),data["size"])
                 self.bars.ingest(trade,now)
                 self.volume=data["volume"]
                 self.observed_trades+=1
