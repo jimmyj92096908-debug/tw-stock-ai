@@ -8,7 +8,7 @@ from scripts import v111_breakout_model_bridge as f
 CAL=[(date(2024,1,1)+timedelta(days=i)).isoformat() for i in range(200)]
 I=179
 
-def bar(day,o=100,h=102,l=98,c=100):
+def bar(day,o=100,h=101,l=99,c=100):
     return {"date":day,"open":str(o),"high":str(h),"low":str(l),"close":str(c),
         "volume":1000,"assumed_fillable":True}
 
