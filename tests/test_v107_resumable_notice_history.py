@@ -172,4 +172,94 @@ class KnownQuarantine(unittest.TestCase):
                     self.assertEqual(b["approved_training_rows"],0)
                     self.assertFalse(b["historical_coverage_verified"])
 
+class ReviewedPlaceholder(unittest.TestCase):
+    def body(self,rows,month="2026-11"):
+        a,b=v.bounds(month)
+        return json.dumps({"stat":"ok","date":a.replace("-","")+"~"+b.replace("-",""),
+            "tables":[{"title":"上櫃處置有價證券","fields":list(v.semantic.TP),"data":rows}]},ensure_ascii=False).encode()
+    def placeholder(self,name=" "*16,day="115/11/25"):
+        return [1,day,"",name,"","","","","本日無處置資料","","",""]
+    def notice(self,sid="3362"):
+        return [2,"115/11/23",sid,"股票",1,"115/11/24~115/11/30","連續三次","第一次處置","約每2分鐘撮合一次","100","20","link"]
+    def fixture(self,root,rows=None):
+        month="2026-11";path=root/v.STORE/(month+"-tpex-disposition")
+        path.mkdir(parents=True)
+        raw=self.body([self.placeholder(),self.notice()] if rows is None else rows)
+        receipt=v.identity("tpex","disposition",month)|{"status":"BLOCKED","error_type":"ValueError","error_code":"PLACEHOLDER_SCHEMA","bytes":len(raw),"sha256":v.p.sha(raw),"captured_at_utc":"2026-12-04T04:52:20+00:00"}
+        (path/"source.raw").write_bytes(raw);v.p.write_json(path/"receipt.json",receipt)
+        return path,receipt
+    def test_padded_and_empty_name(self):
+        x=v.parse("tpex","disposition","2026-11",self.body([self.placeholder(),self.placeholder("",day="115/11/26"),self.notice()]),())
+        self.assertEqual(x["source_rows"],3)
+        self.assertEqual(x["candidate_rows"],1)
+        self.assertEqual(x["no_new_notice_placeholder_dates"],["2026-11-25","2026-11-26"])
+        self.assertTrue(x["empty_announcement_not_normal_trading"])
+    def test_not_general_whitespace_or_unknown_text(self):
+        for bad in (self.placeholder("股票"),self.placeholder("\t"),self.placeholder(None)):
+            with self.subTest(row=bad),self.assertRaisesRegex(ValueError,"PLACEHOLDER_SCHEMA"):
+                v.parse("tpex","disposition","2026-11",self.body([bad]),())
+        bad=self.placeholder();bad[8]="未知"
+        with self.assertRaisesRegex(ValueError,"PLACEHOLDER_SCHEMA"):
+            v.parse("tpex","disposition","2026-11",self.body([bad]),())
+        bad=self.placeholder();bad[5]=" "
+        with self.assertRaisesRegex(ValueError,"PLACEHOLDER_SCHEMA"):
+            v.parse("tpex","disposition","2026-11",self.body([bad]),())
+    def test_replay_full_body_immutable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path,r=self.fixture(Path(tmp));before=(path/"receipt.json").read_bytes();raw=(path/"source.raw").read_bytes()
+            with patch.dict(v.REVIEWED_PLACEHOLDER_PINS,{path.name:r["sha256"]}):
+                x=v.replay_reviewed_placeholder(path)
+            self.assertEqual(x["status"],"PARSED")
+            self.assertEqual(x["summary"]["source_rows"],2)
+            self.assertEqual(x["reviewed_padding_rows"],[{"row_index":0,"date":"2026-11-25","name_padding_length":16}])
+            self.assertEqual((path/"receipt.json").read_bytes(),before)
+            self.assertEqual((path/"source.raw").read_bytes(),raw)
+    def test_pin_and_receipt_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path,r=self.fixture(Path(tmp))
+            with self.assertRaisesRegex(ValueError,"REVIEWED_HASH"):
+                v.replay_reviewed_placeholder(path)
+            with patch.dict(v.REVIEWED_PLACEHOLDER_PINS,{path.name:r["sha256"]}):
+                r["error_code"]="OTHER"
+                (path/"receipt.json").write_text(json.dumps(r),encoding="utf-8")
+                with self.assertRaisesRegex(ValueError,"REVIEWED_RECEIPT"):
+                    v.replay_reviewed_placeholder(path)
+    def test_unrelated_bad_row_blocks_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad=self.placeholder("股票")
+            path,r=self.fixture(Path(tmp),[self.placeholder(),bad])
+            with patch.dict(v.REVIEWED_PLACEHOLDER_PINS,{path.name:r["sha256"]}),self.assertRaisesRegex(ValueError,"PLACEHOLDER_SCHEMA"):
+                v.replay_reviewed_placeholder(path)
+    def test_june_exact_owner_parity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);month="2024-06";path=root/v.STORE/v.KNOWN_QUARANTINE_JOB;path.mkdir(parents=True)
+            rows=[self.placeholder(day="113/06/"+d) for d in ("25","24","19","14","13","07")]
+            for i in range(43):
+                n=self.notice(str(3000+i));n[1]="113/06/03";n[5]="113/06/04~113/06/17";rows.append(n)
+            raw=self.body(rows,month);r=v.identity("tpex","disposition",month)|{"status":"BLOCKED","error_type":"ValueError","error_code":"PLACEHOLDER_SCHEMA","bytes":len(raw),"sha256":v.p.sha(raw),"captured_at_utc":"2026-12-03T13:37:59+00:00"}
+            (path/"source.raw").write_bytes(raw);v.p.write_json(path/"receipt.json",r)
+            with patch.dict(v.REVIEWED_PLACEHOLDER_PINS,{path.name:r["sha256"]}):
+                x=v.replay_reviewed_placeholder(path)
+            self.assertEqual(x["summary"]["candidate_rows"],43)
+            self.assertEqual(len(x["reviewed_padding_rows"]),6)
+    def test_batch_recovered_counts_and_no_refetch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);path,r=self.fixture(root)
+            folder=root/"pilot";folder.mkdir();recent=root/"recent";recent.mkdir()
+            # Populate the other three source jobs with controlled fixtures.
+            with patch.dict(v.REVIEWED_PLACEHOLDER_PINS,{path.name:r["sha256"]}),patch.object(v,"baseline",return_value=()),patch.object(v,"fetch",return_value=b"source") as f,patch.object(v.time,"sleep"):
+                real=v.parse
+                def parse(m,k,month,raw,fields):
+                    return real(m,k,month,raw,fields) if (m,k)==("tpex","disposition") else {"source_rows":1}
+                with patch.object(v,"parse",side_effect=parse):
+                    x=v.run(root,folder,recent,["2026-11"],root/"r.json",replay_reviewed=True)
+                    self.assertEqual(x["status"],"V107D_BATCH_COMPLETE")
+                    self.assertEqual(x["recovered_source_month_jobs"],1)
+                    self.assertEqual(x["parsed_source_month_jobs"],4)
+                    self.assertEqual(f.call_count,3)
+                    self.assertEqual(x["approved_training_rows"],0)
+                    y=v.run(root,folder,recent,["2026-11"],root/"r2.json",replay_reviewed=True)
+                    self.assertEqual(y["http_request_attempts"],0)
+                    self.assertEqual(f.call_count,3)
+
 if __name__=="__main__":unittest.main()
