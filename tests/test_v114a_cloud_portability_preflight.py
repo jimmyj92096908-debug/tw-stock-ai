@@ -33,12 +33,46 @@ class Preflight(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"PRIVATE_SCOPE"):
                 a.inventory(root)
 
+    def test_nested_git_checkout_and_worktree_excluded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"data.v51enc").write_bytes(b"12345")
+            checkout=root/"checkout";checkout.mkdir()
+            (checkout/".git").mkdir()
+            (checkout/"excluded.v51enc").write_bytes(b"123456789")
+            worktree=root/"worktree";worktree.mkdir()
+            (worktree/".git").write_text("gitdir: deliberately-not-read")
+            (worktree/"private.txt").write_bytes(b"123456789")
+            q=a.inventory(root)
+            self.assertEqual(q["nested_repository_subtrees_excluded"],2)
+            self.assertEqual(q["regular_files"],1)
+            self.assertEqual(q["directories"],1)
+            self.assertEqual(q["logical_bytes"],5)
+            self.assertEqual(q["encrypted_archive_bytes"],5)
+            self.assertTrue(q["inventory_complete_for_included_regular_files"])
+            self.assertFalse(q["inventory_complete_for_regular_files"])
+            self.assertTrue(q["excluded_repository_data_require_separate_review"])
+            self.assertFalse(q["excluded_repository_bytes_measured"])
+            self.assertNotIn("excluded.v51enc",str(q))
+            cap=a.capacity(q)
+            self.assertTrue(cap["included_scope_within_disk_scenario"])
+            self.assertFalse(cap["within_disk_scenario"])
+            self.assertTrue(cap["projection_excludes_unmeasured_repository_subtrees"])
+
+    def test_worktree_as_root_still_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/".git").write_text("gitdir: not-read")
+            with self.assertRaisesRegex(ValueError,"PRIVATE_SCOPE"):
+                a.inventory(root)
+
     def test_budget_boundary_and_incomplete_inventory(self):
         limit=(a.DISK_BUDGET-a.SYSTEM_RESERVE)//2
         for n,complete,expected in ((limit,True,True),(limit+1,True,False),
             (0,False,False)):
-            q=a.capacity({"logical_bytes":n,"inventory_complete_for_regular_files":complete})
+            q=a.capacity({"logical_bytes":n,"inventory_complete_for_regular_files":complete,
+                "inventory_complete_for_included_regular_files":complete,"nested_repository_subtrees_excluded":0})
             self.assertEqual(q["within_disk_scenario"],expected)
+            self.assertEqual(q["included_scope_within_disk_scenario"],expected)
             self.assertEqual(q["projected_logical_bytes"],a.SYSTEM_RESERVE+2*n)
             self.assertFalse(q["provider_quota_verified"])
 
