@@ -107,7 +107,7 @@ def display(view):
         "unknown":"、".join(p["unknown_symbols"]) or "無",
         "stop_latched":"是（待覆核）" if m["stop_level_observed_latched"] else "否",
         "events":[(x["bar_end"],EVENTS[x["type"]]) for x in m["breakout_events_history"]]+
-            ([(m["stop_event_history"]["exchange_time"],EVENTS["STOP_LEVEL_OBSERVED"])]
+            ([(b.local(datetime.fromisoformat(m["stop_event_history"]["exchange_time"])).isoformat(),EVENTS["STOP_LEVEL_OBSERVED"])]
                 if m["stop_event_history"] else []),
     }
 
