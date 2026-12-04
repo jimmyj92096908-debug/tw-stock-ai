@@ -96,4 +96,46 @@ class XlsxBackfill(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"RECEIPT_PARITY"):
                 l.batch(root,CAL,PILOTS,RAW,0)
 
+
+class NativeMonthHeader(unittest.TestCase):
+    def make(self,mode="valid"):
+        from openpyxl import load_workbook
+        wb=load_workbook(io.BytesIO(workbook("2021-11")))
+        ws=wb.active
+        ws.title="Cells"
+        ws.insert_rows(1,2)
+        ws["B1"]="產業分類股價指數一覽表(1)"
+        ws["B2"]="DAILY SECTOR INDEXES"
+        ws["B3"]=datetime(2021,11,1)
+        ws["B3"].number_format='"民""國"e"年"mm"月"'
+        ws["L3"]=datetime(2021,11,1)
+        ws["L3"].number_format=r"mmmm\ yyyy"
+        if mode=="conflict":ws["L3"]=datetime(2021,10,1)
+        if mode=="wrong_day":ws["B3"]=datetime(2021,11,2)
+        if mode=="missing":
+            ws["B3"]=None
+            ws["L3"]=None
+        if mode=="daily_format":
+            ws["B3"].number_format="mm/dd"
+            ws["L3"].number_format="mm/dd"
+        out=io.BytesIO();wb.save(out);wb.close()
+        return out.getvalue()
+
+    def test_observed_native_formats(self):
+        z=x.workbook_table(self.make(),"2021-11",CAL)
+        self.assertEqual(x.compare_pilot(z,RAW["2021-11"],"2021-11",CAL),2)
+
+    def test_conflicting_native_context(self):
+        with self.assertRaisesRegex(ValueError,"MONTH_CONTEXT"):
+            x.workbook_table(self.make("conflict"),"2021-11",CAL)
+
+    def test_header_first_day_required(self):
+        with self.assertRaisesRegex(ValueError,"MONTH_HEADER_DATE"):
+            x.workbook_table(self.make("wrong_day"),"2021-11",CAL)
+
+    def test_daily_dates_not_month_evidence(self):
+        for mode in ("missing","daily_format"):
+            with self.assertRaisesRegex(ValueError,"MONTH_CONTEXT"):
+                x.workbook_table(self.make(mode),"2021-11",CAL)
+
 if __name__=="__main__":unittest.main()
