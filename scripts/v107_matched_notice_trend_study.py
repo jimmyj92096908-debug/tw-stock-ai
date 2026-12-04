@@ -18,7 +18,7 @@ HORIZONS=g.HORIZONS
 MOMENTUM=(-10,0,10,25)
 RANGE=(3,6,10)
 VOLUME=(75,150,300)
-MAX_BUCKETS=350000
+MAX_BUCKETS=12457
 
 def bucket(num,den,edges):
     require(den>0,"FEATURE_DENOMINATOR")
@@ -118,11 +118,12 @@ class Study:
         for ident,aa in anchors.items():
             for i,_ in aa:self.target_dates[ident[0]].add(i)
         self.controls={};self.events=[];self.status=defaultdict(Counter)
-        self.disjoint=Counter();self.matched_issuers=set()
+        self.disjoint=Counter();self.matched_issuers=set();self.needed=set();self.frozen=False
     def issuer(self,ident,lookup,actions):
-        if not g.e.eligible(ident[1]):return
+        require(not self.frozen,"EVENT_PHASE_CLOSED")
+        if ident not in self.anchors or not g.e.eligible(ident[1]):return
         cal=self.cal;hist=History(cal,lookup);aa=self.anchors.get(ident,())
-        occupied=self.observed.get(ident,set());last_end=-1
+        last_end=-1
         if aa:self.matched_issuers.add(ident)
         for i,st in aa:
             chosen=i-WARMUP+1>last_end
@@ -131,6 +132,17 @@ class Study:
             if feat is not None:
                 key=(ident[0],i,*feat)
                 self.events.append((ident,i,st,chosen,key,outcomes(cal,lookup,i,actions)))
+    def freeze(self):
+        require(not self.frozen,"EVENT_PHASE_CLOSED")
+        self.needed={x[4] for x in self.events}
+        require(len(self.needed)<=MAX_BUCKETS,"CONTROL_BUCKET_CAP")
+        self.target_dates=defaultdict(set)
+        for k in self.needed:self.target_dates[k[0]].add(k[1])
+        self.frozen=True
+    def comparator(self,ident,lookup,actions):
+        require(self.frozen,"EVENT_PHASE_NOT_FROZEN")
+        if not g.e.eligible(ident[1]):return
+        cal=self.cal;hist=History(cal,lookup);occupied=self.observed.get(ident,set())
         # Only the contemporaneous retrospective state and past features
         # determine comparator eligibility. Never inspect later notices or
         # outcome availability to choose a replacement.
@@ -138,15 +150,19 @@ class Study:
             if i in occupied:continue
             _,feat=hist.feature(i)
             if feat is None:continue
-            key=(ident[0],i,*feat);r=rank(ident,cal[i])
+            key=(ident[0],i,*feat)
+            if key not in self.needed:continue
+            r=rank(ident,cal[i])
             old=self.controls.get(key)
             if old is None or r<old[0]:
                 require(old is not None or len(self.controls)<MAX_BUCKETS,"CONTROL_BUCKET_CAP")
                 self.controls[key]=(r,ident,outcomes(cal,lookup,i,actions))
     def result(self):
+        require(self.frozen,"EVENT_PHASE_NOT_FROZEN")
+        status={k:Counter(v) for k,v in self.status.items()}
         for ident,aa in self.anchors.items():
             if ident not in self.matched_issuers:
-                for i,st in aa:self.status[st]["ISSUER_NOT_IN_SNAPSHOT"]+=1
+                for i,st in aa:status.setdefault(st,Counter())["ISSUER_NOT_IN_SNAPSHOT"]+=1
         stats=defaultdict(PairStats);unmatched=Counter();matched=Counter();uses=Counter()
         for ident,i,st,chosen,key,t in self.events:
             c=self.controls.get(key)
@@ -159,9 +175,9 @@ class Study:
                 if chosen:cohorts.append("event_disjoint60")
                 for label in cohorts:stats[label,st,h].add(t[h],co[h])
         for st,n in ANCHORS.items():
-            require(sum(self.status[st].values())==n,"ANCHOR_CONSERVATION")
-            require(matched[st]+unmatched[st]==self.status[st]["COMPLETE"],"MATCH_CONSERVATION")
-        return {"prehistory_status_by_state":{k:dict(v) for k,v in self.status.items()},
+            require(sum(status[st].values())==n,"ANCHOR_CONSERVATION")
+            require(matched[st]+unmatched[st]==status[st]["COMPLETE"],"MATCH_CONSERVATION")
+        return {"prehistory_status_by_state":{k:dict(v) for k,v in status.items()},
                 "matched_pairs_by_state":dict(matched),"no_comparator_by_state":dict(unmatched),
                 "event_disjoint_anchor_counts":dict(self.disjoint),"control_buckets":len(self.controls),
                 "unique_comparator_issuer_dates":len(uses),"maximum_comparator_reuse":max(uses.values(),default=0),
@@ -188,28 +204,35 @@ def run(root,session,supplement,parent,key):
     anchors,observed=read_sessions(session/"session-candidates.jsonl",cal)
     ids,_=g.frozen_events(root,cal);actions=defaultdict(set)
     for m,s,d,k in ids:actions[m,s].add(d)
-    study=Study(cal,anchors,observed);active=None;lookup={};series=0;count=0
-    def finish():
-        nonlocal series
-        if active is not None:
-            study.issuer(active,lookup,actions[active]);series+=1
-    def receive(row):
-        nonlocal active,lookup,count
-        ident=tuple(row[:2])
-        if ident!=active:finish();active=ident;lookup={}
-        require(row[2] not in lookup,"DUPLICATE_PRICE")
-        lookup[row[2]]=tuple(map(int,row[3].split(",")))
-        count+=1
-        if count%50000==0 or count==sum(g.BASELINE.values()):
-            print(f"PRICE PROGRESS {count:,}/{sum(g.BASELINE.values()):,}",flush=True)
-    print("AUTHENTICATED PRICE AND MATCHING START",flush=True)
-    footer=g.verify(root/g.NAME,key,cal,g.BASELINE,on_row=receive)
-    require(footer["rows_sha256"]==g.SNAPSHOT_HASH,"PRICE_DIGEST");finish()
-    require(series==1533 and len(study.matched_issuers)==1398,"ISSUER_PARITY")
-    print("SNAPSHOT VERIFICATION PASS",flush=True)
+    study=Study(cal,anchors,observed)
+    def scan(callback,label):
+        active=None;lookup={};series=0;count=0;total=sum(g.BASELINE.values())
+        def finish():
+            nonlocal series
+            if active is not None:
+                callback(active,lookup,actions[active]);series+=1
+        def receive(row):
+            nonlocal active,lookup,count
+            ident=tuple(row[:2])
+            if ident!=active:finish();active=ident;lookup={}
+            require(row[2] not in lookup,"DUPLICATE_PRICE")
+            lookup[row[2]]=tuple(map(int,row[3].split(",")))
+            count+=1
+            if count%50000==0 or count==total:
+                print(f"{label} PRICE PROGRESS {count:,}/{total:,}",flush=True)
+        print(label+" START",flush=True)
+        footer=g.verify(root/g.NAME,key,cal,g.BASELINE,on_row=receive)
+        require(footer["rows_sha256"]==g.SNAPSHOT_HASH,"PRICE_DIGEST");finish()
+        require(series==1533 and count==total,"ISSUER_PARITY")
+        print(label+" SNAPSHOT VERIFICATION PASS",flush=True)
+        return series
+    series=scan(study.issuer,"EVENT")
+    require(len(study.matched_issuers)==1398,"MATCHED_ISSUER_PARITY")
+    study.freeze()
+    scan(study.comparator,"COMPARATOR")
     return {"status":"V107H_RETROSPECTIVE_MATCHED_TREND_STUDY_COMPLETE","parent_report_sha256":PARENT_SHA,
         "snapshot_sha256":g.SNAPSHOT_HASH,"session_sha256":g.PIN,"calendar_sha256":g.f.EXPECTED_HASH,
-        "snapshot_stock_series":series,"matched_notice_stock_series":len(study.matched_issuers),
+        "authenticated_snapshot_passes":2,"snapshot_stock_series":series,"matched_notice_stock_series":len(study.matched_issuers),
         "warmup_reference_sessions":WARMUP,"momentum_bin_percent":MOMENTUM,"range_bin_percent":RANGE,
         "volume_ratio_bin_percent":VOLUME,**study.result(),
         "control_definition":"same market/date and coarse past trend, return, range and volume strata; no observed V107F row at anchor",
