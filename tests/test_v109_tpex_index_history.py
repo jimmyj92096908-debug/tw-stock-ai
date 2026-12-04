@@ -83,6 +83,33 @@ class History(unittest.TestCase):
             self.assertEqual(x["status"],"V109D_SOURCE_REVIEW")
             self.assertEqual(x["saved_months"],0)
             self.assertEqual(x["http_request_attempts"],1)
+    def observed(self,rows=None,title="櫃買指數(月查詢)",fields=None):
+        return json.dumps({"stat":"ok","date":"20211101","tables":[{
+            "title":title,"fields":fields or ["日期","開市","最高","最低","收市","漲/跌"],
+            "data":rows if rows is not None else [
+                ["2021/11/01","214.70","217.89","214.70","217.52","3.09"],
+                ["2021/11/30","224.61","227.84","224.61","226.29","2.45"]]}]},ensure_ascii=False).encode()
+    def test_observed_close_field(self):
+        x=v.parse(self.observed(),"2021-11",{"2021-11-30"})
+        self.assertEqual(x["close_field"],"收市")
+        self.assertEqual(x["closes"],{"2021-11-30":"226.29"})
+        self.assertEqual(x["outside_frozen_interval_dates"],["2021-11-01"])
+    def test_observed_schema_identity(self):
+        for data in (self.observed(title="其他"),self.observed(fields=["日期","開市","最高","最低","收市","其他"])):
+            self.assertEqual(v.profile(data,"2021-11",{"2021-11-30"})["error_code"],"OBSERVED_INDEX_SCHEMA")
+    def test_observed_ohlc(self):
+        data=self.observed(rows=[["2021/11/30","224.61","225.00","224.61","226.29","2.45"]])
+        self.assertEqual(v.profile(data,"2021-11",{"2021-11-30"})["error_code"],"INDEX_OHLC")
+    def test_observed_cache_replay_without_network(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store=Path(tmp);day="2021-11-30"
+            v.save_job(store/"2021-11","2021-11",self.observed(),{day})
+            with patch.object(v,"fetch",side_effect=AssertionError("network")):
+                x=v.batch(store,[day],0,fetcher=lambda _:self.fail("network"))
+            self.assertEqual(x["previous_saved_months"],1)
+            self.assertEqual(x["new_saved_months"],0)
+            self.assertEqual(x["matched_months"],1)
+            self.assertEqual(x["http_request_attempts"],0)
     def test_parent_pin(self):
         with patch.object(v.p,"read_bounded",return_value=b"{}"),self.assertRaisesRegex(ValueError,"V109C_PARENT_SHA"):
             v.gate(Path("."))
