@@ -65,4 +65,57 @@ class MonthContext(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"DATA_WIDTH"):
             v.parse(fixture(data=[["11/23","100"]]),"2021-11",CAL)
 
+
+class RunIntegration(unittest.TestCase):
+    def test_run_persisted_parent_and_csv_replay(self):
+        from datetime import date, timedelta
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        import json
+        groups={
+            "2021-11":[f"2021-11-{d:02d}" for d in (23,24,25,26,29,30)],
+            "2023-07":[f"2023-07-{d:02d}" for d in range(1,21)],
+            "2026-10":[f"2026-10-{d:02d}" for d in range(1,21)],
+        }
+        filler=[]
+        day=date(2022,1,1)
+        while len(filler)<1170:
+            if day.isoformat()[:7] not in groups:
+                filler.append(day.isoformat())
+            day+=timedelta(days=1)
+        cal=sorted(filler+[d for dates in groups.values() for d in dates])
+        self.assertEqual(len(cal),1216)
+        ref={"rows":[{"date":d} for d in cal]}
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).absolute()
+            inputs=root/"inputs";inputs.mkdir()
+            archive=root/"archive.json";archive.write_bytes(b"fixture")
+            parent=root/"parent.json"
+            for month,dates in groups.items():
+                y,m=map(int,month.split("-"))
+                raw=fixture(month=f"民國{y-1911}年{m}月",
+                    data=[[d[5:].replace("-","/"),"100","120"] for d in dates])
+                (inputs/(month+".csv")).write_bytes(raw)
+            with patch.object(v.h.g,"gate",return_value=ref):
+                original=v.h.run(root,archive,inputs)
+                self.assertEqual(original["pilot_reference_dates"],46)
+                self.assertEqual(original["pilot_matched_dates"],0)
+                raw=json.dumps(original,ensure_ascii=False).encode("utf-8")
+                parent.write_bytes(raw)
+                with patch.object(v,"PARENT_SHA",v.p.sha(raw)):
+                    result=v.run(root,archive,inputs,parent)
+                    self.assertEqual(result["status"],"V110I_MONTH_CONTEXT_RESEARCH_COMPLETE")
+                    self.assertEqual(result["pilot_matched_dates"],46)
+                    self.assertEqual(result["date_matched_months"],3)
+                    self.assertEqual(result["sector_price_rows_admitted"],0)
+                    self.assertEqual(result["sector_total_return_rows_admitted"],0)
+                    self.assertEqual(result["model_release"],"BLOCKED")
+                    with (inputs/"2021-11.csv").open("ab") as fp:
+                        fp.write(b"\n")
+                    with self.assertRaisesRegex(ValueError,"V110H_REPLAY_PARITY"):
+                        v.run(root,archive,inputs,parent)
+                with self.assertRaisesRegex(ValueError,"V110H_PARENT_SHA"):
+                    v.run(root,archive,inputs,parent)
+
 if __name__=="__main__":unittest.main()
