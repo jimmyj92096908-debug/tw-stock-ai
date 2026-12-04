@@ -21,6 +21,10 @@ MAX_STORE=2*1024**3
 STORE="v107d-notice-history"
 KNOWN_QUARANTINE_JOB="2024-06-tpex-disposition"
 KNOWN_QUARANTINE_SHA="42fe15390876ec14b50e4bfbea6b1f3a4b21f19380796242b1a68fa2bd8343e1"
+REVIEWED_PLACEHOLDER_PINS={
+    "2024-06-tpex-disposition":KNOWN_QUARANTINE_SHA,
+    "2026-11-tpex-disposition":"dc8f5560b8b7fdf914823d394a1e25813c3e0f2b57c0cc743af0d36c15ddc037",
+}
 TW_ATTENTION_DATES=("公告日期","公布日期","日期")
 TW_ATTENTION_ANCHORS={"證券代號","證券名稱","累計次數","注意交易資訊","收盤價","本益比"}
 
@@ -157,6 +161,38 @@ def read_job(path,m,k,month,fields):
     require(parse(m,k,month,raw,fields)==r["summary"],"PARSE_REPLAY")
     return r
 
+def replay_reviewed_placeholder(path):
+    """Recover only exact owner-observed failed receipts using the full
+    original raw body. No edit to original receipt, no dropped rows.
+    Return a freshly derived in-memory parsed receipt on every run.
+    """
+    require(path.name in REVIEWED_PLACEHOLDER_PINS and path.is_dir() and not p._is_reparse(path),"REVIEWED_SCOPE")
+    month=path.name[:7]
+    r=prior.decode(p.read_bounded(path/"receipt.json",p.MAX))
+    require(all(r.get(k)==v for k,v in identity("tpex","disposition",month).items()),"JOB_IDENTITY")
+    require(r["status"]=="BLOCKED" and r["error_type"]=="ValueError" and r["error_code"]=="PLACEHOLDER_SCHEMA","REVIEWED_RECEIPT")
+    raw=p.read_bounded(path/"source.raw",p.MAX)
+    require(len(raw)==r["bytes"] and p.sha(raw)==r["sha256"]==REVIEWED_PLACEHOLDER_PINS[path.name],"REVIEWED_HASH")
+    require(datetime.fromisoformat(r["captured_at_utc"]).utcoffset()==timedelta(0),"CAPTURE_TIME")
+    # Full semantic replay first, not a filtered subset.
+    summary=parse("tpex","disposition",month,raw,())
+    obj=prior.decode(raw)
+    rows=obj["tables"][0]["data"]
+    padded=[{"row_index":i,"date":prior.roc(row[1]),"name_padding_length":len(row[3])}
+            for i,row in enumerate(rows)
+            if row[2]=="" and row[3] and not row[3].strip(" ")]
+    require(bool(padded),"REVIEWED_PADDING_NOT_FOUND")
+    require(summary["source_rows"]==len(rows)==summary["candidate_rows"]+
+            len(summary["no_new_notice_placeholder_dates"])+summary["outside_window_count"],"REVIEWED_CONSERVATION")
+    if path.name==KNOWN_QUARANTINE_JOB:
+        require(len(rows)==49 and len(padded)==6 and summary["candidate_rows"]==43 and
+                [x["date"] for x in padded]==["2024-06-25","2024-06-24","2024-06-19","2024-06-14","2024-06-13","2024-06-07"],
+                "JUNE_OWNER_EVIDENCE_PARITY")
+    derived={k:v for k,v in r.items() if k not in ("error_type","error_code")}
+    derived.update(status="PARSED",summary=summary,replayed_from_blocked_receipt=True,
+                   original_receipt_unchanged=True,reviewed_padding_rows=padded)
+    return derived
+
 def review_known_quarantine(path):
     """Replay the one owner-observed failure without changing its receipt.
     Noncanonical blank-code rows remain unidentified, never normal-trading
@@ -203,11 +239,12 @@ def review_known_quarantine(path):
         "original_receipt_unchanged":True,"counts_as_parsed_job":False,
         "no_absence_or_normal_trading_inference":True,"historical_coverage_verified":False}
 
-def run(root,folder,recent,selected,out,*,allow_known_quarantine=False):
+def run(root,folder,recent,selected,out,*,allow_known_quarantine=False,replay_reviewed=False):
     root,folder,recent,out=map(lambda x:Path(x).absolute(),(root,folder,recent,out))
     require(folder.parent==recent.parent==out.parent==root and out.suffix==".json" and not out.exists(),"PRIVATE_OUTPUT")
     require(not any(p._is_reparse(x) or not x.is_dir() or (x/".git").exists() for x in (root,folder,recent,*root.parents)),"PRIVATE_ROOT")
     require(1<=len(selected)<=3 and len(set(selected))==len(selected) and all(x in months() for x in selected),"BATCH_SCOPE")
+    require(not (allow_known_quarantine and replay_reviewed),"REPLAY_MODE_CONFLICT")
     fields=baseline(folder,recent)
     store=root/STORE
     store.mkdir(exist_ok=True)
@@ -216,11 +253,17 @@ def run(root,folder,recent,selected,out,*,allow_known_quarantine=False):
     lock.mkdir(exist_ok=False)
     try:
         expected={f"{month}-{m}-{k}":(m,k,month) for month in months() for m,k in p.URLS}
-        done={};blocked=[];receipts=[];quarantined=[]
+        done={};blocked=[];receipts=[];quarantined=[];recovered=[]
         for path in sorted(store.iterdir()):
             if path==lock:continue
             require(path.name in expected,"UNRECOGNIZED_STORE_ENTRY")
             try:
+                if replay_reviewed and path.name in REVIEWED_PLACEHOLDER_PINS:
+                    derived=replay_reviewed_placeholder(path)
+                    done[path.name]=derived
+                    recovered.append({"job":path.name,**derived})
+                    print("REVIEWED_PLACEHOLDER_REPLAY "+json.dumps(recovered[-1],ensure_ascii=False),flush=True)
+                    continue
                 if allow_known_quarantine and path.name==KNOWN_QUARANTINE_JOB:
                     quarantined.append(review_known_quarantine(path))
                     print("KNOWN_QUARANTINE "+json.dumps(quarantined[-1],ensure_ascii=False),flush=True)
@@ -261,6 +304,7 @@ def run(root,folder,recent,selected,out,*,allow_known_quarantine=False):
             "all_four_parsed_months":sum(all(f"{month}-{m}-{k}" in done for m,k in p.URLS) for month in months()),
             "http_request_attempts":attempts,"new_receipts":receipts,"blocked":blocked,
             "quarantined_source_month_jobs":len(quarantined),"quarantine_reviews":quarantined,
+            "recovered_source_month_jobs":len(recovered),"recovered_receipts":recovered,
             "store_bytes":usage(store),"max_store_bytes":MAX_STORE,"no_automatic_retries":True,
             "cross_month_duplicate_events_not_yet_reconciled":True,"raw_receipt_hash_not_independent_authentication":True,
             "historical_coverage_verified":False,"publication_vintage_verified":False,"historical_roster_verified":False,
@@ -276,8 +320,9 @@ def main():
     for n in ("root","folder","recent","output"):ap.add_argument("--"+n,type=Path,required=True)
     ap.add_argument("--month",action="append",required=True)
     ap.add_argument("--continue-with-known-quarantine",action="store_true")
+    ap.add_argument("--replay-reviewed-placeholders",action="store_true")
     a=ap.parse_args()
-    report=run(a.root,a.folder,a.recent,a.month,a.output,allow_known_quarantine=a.continue_with_known_quarantine)
+    report=run(a.root,a.folder,a.recent,a.month,a.output,allow_known_quarantine=a.continue_with_known_quarantine,replay_reviewed=a.replay_reviewed_placeholders)
     print(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False))
     print(a.output)
 
