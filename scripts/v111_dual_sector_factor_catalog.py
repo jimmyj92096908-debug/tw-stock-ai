@@ -21,6 +21,13 @@ def pinned(path,sha,limit):
     require(p.sha(raw)==sha,"INPUT_SHA")
     return o.a.decode(raw)
 
+def numeric(value):
+    if value is None:return None
+    require(not isinstance(value,bool),"NUMERIC_TYPE")
+    x=Decimal(str(value))
+    require(x.is_finite(),"NUMERIC_FINITE")
+    return format(x,"f")
+
 def indexed(rows,market):
     result={}
     for r in rows:
@@ -66,13 +73,17 @@ def combine(tw,tp,relative,cal):
                         "price_relative_return_percent":b["price_relative_return_percent"],
                         "relative_direction":b["relative_direction"],"price_above_ma":a["price"]["above_ma"],
                         "total_return_percent":a["total_return"]["return_percent"]}
+            for w in windows.values():
+                if w is not None:
+                    for k in ("price_return_percent","market_price_return_percent","price_relative_return_percent","total_return_percent"):
+                        w[k]=numeric(w[k])
             out.append({"market":market,"date":day,"sector_label":label,
                 "benchmark_code":"TAIEX" if is_tw else "OTC","price_close":format(close,"f"),
                 "total_return_close":None if is_tw else r["total_return_close"],
                 "windows":windows,"rank_excluded_aggregate":r["rank_excluded_aggregate"],
-                "native_price_rank_score":r["equal_weight_rank_score"] if is_tw else r["price_rank_score"],
-                "native_price_rank_change_5_sessions":r["rank_score_change_5_sessions"] if is_tw else r["price_rank_change_5_sessions"],
-                "native_total_return_rank_score":None if is_tw else r["total_return_rank_score"],
+                "native_price_rank_score":numeric(r["equal_weight_rank_score"] if is_tw else r["price_rank_score"]),
+                "native_price_rank_change_5_sessions":numeric(r["rank_score_change_5_sessions"] if is_tw else r["price_rank_change_5_sessions"]),
+                "native_total_return_rank_score":None if is_tw else numeric(r["total_return_rank_score"]),
                 "native_rank_method":"TWSE_MID_CDF_RELATIVE_ROUNDED" if is_tw else "TPEX_ENDPOINT_MIDRANK_EXACT",
                 "source_sha256":r["source_sha256"],"historical_available_at":None,
                 "historical_sector_membership_verified":False,"model_admitted":False})
