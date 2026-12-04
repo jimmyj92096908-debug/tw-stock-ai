@@ -25,7 +25,7 @@ def date_cell(value):
     except ValueError:return None
 
 def inspect(raw,month,calendar):
-    require(month in MONTHS and 0<len(raw)<=MAX_BYTES,"INPUT_SCOPE")
+    require(isinstance(month,str) and re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])",month) and 0<len(raw)<=MAX_BYTES,"INPUT_SCOPE")
     decoded=None
     for enc in ("utf-8-sig","cp950"):
         try:decoded=raw.decode(enc);break
