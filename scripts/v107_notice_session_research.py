@@ -16,7 +16,7 @@ OWNER_EVENTS_SHA="910d3a835551591badfa97c819a7c22dc69f2ffe927cf05bd9f165f749470f
 OWNER_MANIFEST_SHA="0e04f5b120b813fa2b66c7d3f582cf61dfe64098308476daeec2de63a374b7bf"
 OWNER_GROUPS=35918
 OWNER_BYTES=37198859
-MAX_OUTPUT=256*1024**2
+MAX_OUTPUT=512*1024**2
 MEASURES=("matching_minutes_candidate","precollection_text_observed","precollection_scope_candidate",
           "single_order_units_candidate","daily_cumulative_units_candidate","full_credit_collateral_text_observed")
 
@@ -52,6 +52,16 @@ def build(calendar,events):
     convention only; it does not prove historical publication availability."""
     require(bool(calendar) and calendar==sorted(set(calendar)),"CALENDAR")
     for d in calendar:iso(d)
+    groups=defaultdict(list);seen=set()
+    for x in events:
+        m,k,s,d=validate(x)
+        ident=x["identity_sha256"]
+        require(ident not in seen,"DUPLICATE_GROUP");seen.add(ident)
+        groups[m,s].append(x)
+    for key in sorted(groups):
+        yield from build_issuer(calendar,groups[key])
+
+def build_issuer(calendar,events):
     n=len(calendar);slots=defaultdict(lambda:{"attention":set(),"active":[],"pending":[],"post":[],"ambiguous":[]})
     seen=set()
     for x in events:
@@ -124,8 +134,10 @@ def run(root,ledger,supplement,out):
             and report["event_identity_groups"]==OWNER_GROUPS and report["events_jsonl_sha256"]==OWNER_EVENTS_SHA
             and report["manifest_sha256"]==OWNER_MANIFEST_SHA and report["approved_training_rows"]==0
             and report["model_release"]=="BLOCKED","PARENT_GATE")
-    manifest=e.prior.decode(p.read_bounded(ledger/"manifest.json",p.MAX))
-    require(len(manifest)==244 and e.digest(manifest)==OWNER_MANIFEST_SHA,"MANIFEST")
+    # V107E manifest is an array, not a JSON object. The fixed canonical
+    # digest binds its complete contents before any candidate is written.
+    manifest=json.loads(p.read_bounded(ledger/"manifest.json",p.MAX).decode("utf-8"))
+    require(isinstance(manifest,list) and len(manifest)==244 and e.digest(manifest)==OWNER_MANIFEST_SHA,"MANIFEST")
     events=read_events(ledger/"events.jsonl")
     calendar=load_frozen_calendar(root,supplement)
     out.mkdir(exist_ok=False)
