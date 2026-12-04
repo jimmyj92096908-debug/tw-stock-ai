@@ -2,6 +2,7 @@ import copy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from scripts import v111_tpex_classification_events as b
 
 def html(number):
@@ -80,5 +81,62 @@ class ClassificationEvents(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path=Path(tmp)/"catalog.json";path.write_bytes(b"{}")
             with self.assertRaisesRegex(ValueError,"INPUT_SHA"):b.gate(path)
+
+
+    def test_first_run_creates_store_and_replays(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).absolute()
+            catalog=root/"catalog.json"
+            store=root/"v111b-tpex-classification-source"
+            prior={"rows":factors(),"event_stock_count":47,"event_candidate_rows":94}
+            calls=[]
+            real_load=b.load_sources
+            def load(path,limit):
+                self.assertTrue(path.is_dir())
+                def get(num):
+                    calls.append(num)
+                    return html(num)
+                return real_load(path,limit,fetcher=get,pause=lambda _:None)
+            with patch.object(b,"gate",return_value=prior),patch.object(b,"load_sources",side_effect=load):
+                first=b.run(root,catalog,store,2)
+                self.assertEqual(first["tpex_event_count"],69)
+                self.assertEqual(first["tpex_index_linked_rows"],74)
+                self.assertEqual(first["http_requests"],2)
+                self.assertEqual(first["approved_training_rows"],0)
+                self.assertEqual(first["model_release"],"BLOCKED")
+                again=b.run(root,catalog,store,0)
+                self.assertEqual(again,{**first,"http_requests":0})
+                self.assertEqual(calls,list(b.SOURCES))
+
+    def test_missing_offline_and_invalid_catalog_do_not_create_store(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).absolute()
+            catalog=root/"catalog.json"
+            store=root/"v111b-tpex-classification-source"
+            with patch.object(b,"gate",side_effect=ValueError("INVALID_CATALOG")) as gate:
+                with self.assertRaisesRegex(ValueError,"SOURCE_STORE_NOT_SAVED"):
+                    b.run(root,catalog,store,0)
+                gate.assert_not_called()
+                with self.assertRaisesRegex(ValueError,"INVALID_CATALOG"):
+                    b.run(root,catalog,store,2)
+                self.assertFalse(store.exists())
+
+    def test_store_file_and_reparse_rejected(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).absolute()
+            catalog=root/"catalog.json"
+            store=root/"v111b-tpex-classification-source"
+            store.write_bytes(b"keep")
+            with patch.object(b,"gate") as gate:
+                with self.assertRaisesRegex(ValueError,"STORE_SCOPE"):
+                    b.run(root,catalog,store,2)
+                gate.assert_not_called()
+            self.assertEqual(store.read_bytes(),b"keep")
+            store.unlink();store.mkdir()
+            original=b.p._is_reparse
+            with patch.object(b.p,"_is_reparse",side_effect=lambda q:q==store or original(q)),patch.object(b,"gate") as gate:
+                with self.assertRaisesRegex(ValueError,"STORE_SCOPE"):
+                    b.run(root,catalog,store,2)
+                gate.assert_not_called()
 
 if __name__=="__main__":unittest.main()
