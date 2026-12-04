@@ -58,7 +58,7 @@ class FastWave:
             return "NO_FRESH_BREAKOUT"
         return "FRESH"
 
-def collect(root,cal,key,requests,sparse):
+def collect(root,cal,key,requests,sparse,*,on_candidate=None):
     wanted=defaultdict(dict)
     for (i,m),items in requests.items():
         for sid,score,label in items:
@@ -81,8 +81,11 @@ def collect(root,cal,key,requests,sparse):
                 status=actual;checked+=1
             counts[i,m][status]+=1
             if setup is not None:
-                candidates[i,m].append({"stock_id":s,"score":score,"screen":"BREAKOUT",
-                    **f.outcomes(cal,i,lookup,setup,label)})
+                record={"stock_id":s,"score":score,"screen":"BREAKOUT",
+                    **f.outcomes(cal,i,lookup,setup,label)}
+                candidates[i,m].append(record)
+                if on_candidate is not None:
+                    on_candidate(cal,i,m,s,lookup,setup,record)
         series+=1
         if series%100==0:print("V111G SCANNED STOCK SERIES",series,"/",len(wanted),flush=True)
     def receive(row):
@@ -125,7 +128,7 @@ def incremental(windows):
         "common_complete_windows":len(complete),"common_complete_dates":len(grouped),
         "ranked_minus_all":deltas,"all_includes_ranked":True,"overlapping_horizons":True}
 
-def run(root,supplement,key,dual_path,baseline_path,parent_path):
+def run(root,supplement,key,dual_path,baseline_path,parent_path,*,on_candidate=None):
     baseline=c.b.a.pinned(baseline_path,d.PARENT_SHA,16*1024*1024)
     parent=c.b.a.pinned(parent_path,PARENT_SHA,16*1024*1024)
     require(baseline["status"]=="V111C_BASELINE_MARKET_RESEARCH_COMPLETE"
@@ -173,7 +176,7 @@ def run(root,supplement,key,dual_path,baseline_path,parent_path):
         folds_keys[old["year"]]=ks
     require(len(sparse)==42 and sum(len(requests[k]) for k in sparse)==27398,"BASE_WINDOWS")
     print("V111G BASELINE REPLAY PASS; DAILY WINDOWS",len(requests),"ROWS",sum(map(len,requests.values())),flush=True)
-    counts,candidates,checked=collect(root,cal,key,requests,sparse)
+    counts,candidates,checked=collect(root,cal,key,requests,sparse,on_candidate=on_candidate)
     results=[]
     for old in parent["results"]:
         year=old["year"];ks=folds_keys[year]
