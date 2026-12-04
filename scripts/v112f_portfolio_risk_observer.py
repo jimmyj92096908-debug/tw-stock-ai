@@ -48,12 +48,14 @@ class Mark:
     exchange_time:datetime
     received_at:datetime
     stop_observed:bool=False
+    frozen_stop:Decimal|None=None
     def __post_init__(self):
         symbol(self.symbol)
         object.__setattr__(self,"price",b.price(self.price))
         object.__setattr__(self,"exchange_time",b.local(self.exchange_time))
         object.__setattr__(self,"received_at",b.local(self.received_at))
         if type(self.stop_observed) is not bool:raise ValueError("STOP_FLAG")
+        if self.frozen_stop is not None:object.__setattr__(self,"frozen_stop",b.price(self.frozen_stop))
         if not -timedelta(seconds=2)<=self.received_at-self.exchange_time<=MAX_AGE:
             raise ValueError("MARK_TIMESTAMP")
         if not e.d.a.session(self.exchange_time) or not e.d.a.session(self.received_at) or self.exchange_time.date()!=self.received_at.date():
@@ -78,7 +80,7 @@ def from_monitor(monitor,now):
     q=monitor.snapshot(now)
     if not q["last_price_is_current_candidate"]:raise ValueError("MONITOR_MARK_UNAVAILABLE")
     return Mark(monitor.plan.symbol,monitor.last_price,monitor.last_trade_time,
-        monitor.bridge.clock,monitor.stop_event is not None)
+        monitor.bridge.clock,monitor.stop_event is not None,monitor.plan.stop)
 
 def assess(positions,cash,marks,limits,now):
     with localcontext() as ctx:
@@ -98,13 +100,16 @@ def _assess(positions,cash,marks,limits,now):
     rows=[];unknown=[]
     for p in sorted(positions,key=lambda x:x.symbol):
         m=lookup.get(p.symbol)
+        if m is not None and m.frozen_stop is not None and m.frozen_stop!=p.stop:
+            raise ValueError("MONITOR_STOP_PARITY")
         usable=(m is not None and m.received_at<=now and m.exchange_time.date()==now.date()
             and e.d.a.session(now) and -timedelta(seconds=2)<=now-m.exchange_time<=MAX_AGE)
         if not usable:
             unknown.append(p.symbol)
             rows.append({"symbol":p.symbol,"shares":p.shares,"total_cost":str(p.total_cost),
                 "frozen_stop":str(p.stop),"status":"MARK_UNAVAILABLE","market_value":None,
-                "unrealized_gross_pnl":None,"stop_distance_exposure":None})
+                "unrealized_gross_pnl":None,"stop_distance_exposure":None,
+                "stop_observation_declared":m.stop_observed if m is not None else None})
             continue
         value=m.price*p.shares
         distance=max(D(0),m.price-p.stop)*p.shares
@@ -112,6 +117,7 @@ def _assess(positions,cash,marks,limits,now):
             "frozen_stop":str(p.stop),"mark":str(m.price),"market_value":str(value),
             "unrealized_gross_pnl":str(value-p.total_cost),
             "stop_distance_exposure":str(distance),
+            "stop_observation_declared":m.stop_observed,
             "status":"STOP_REVIEW_REQUIRED" if m.stop_observed or m.price<=p.stop else "OBSERVED_MARK_UNVERIFIED"})
     total_cost=sum((p.total_cost for p in positions),D(0))
     result={"status":"INCOMPLETE_MARKS" if unknown else "DECLARED_PORTFOLIO_OBSERVATION",
