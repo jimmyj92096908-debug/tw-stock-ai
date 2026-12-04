@@ -192,8 +192,20 @@ def link(events,rows):
 def run(root,catalog,store,limit):
     root,catalog,store=map(lambda q:Path(q).absolute(),(root,catalog,store))
     require(root.is_dir() and not p._is_reparse(root) and catalog.parent==store.parent==root
-        and store.name=="v111b-tpex-classification-source" and not p._is_reparse(store),"PRIVATE_SCOPE")
-    prior=gate(catalog);store.mkdir(exist_ok=True)
+        and store.name=="v111b-tpex-classification-source","PRIVATE_SCOPE")
+    require(type(limit) is int and 0<=limit<=2,"REQUEST_LIMIT")
+    # lstat rejects reparse points, including dangling links; absent path is valid only on first capture.
+    try:
+        store.lstat()
+    except FileNotFoundError:
+        require(limit>0,"SOURCE_STORE_NOT_SAVED")
+        missing=True
+    else:
+        require(not p._is_reparse(store) and store.is_dir(),"STORE_SCOPE")
+        missing=False
+    prior=gate(catalog)
+    if missing:store.mkdir(exist_ok=False)
+    require(store.is_dir() and not p._is_reparse(store),"STORE_SCOPE")
     events,receipts,attempts=load_sources(store,limit)
     rows=link(events,prior["rows"])
     counts=Counter(r["link_status"] for r in rows)
