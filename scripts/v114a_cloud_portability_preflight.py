@@ -29,16 +29,24 @@ MAX_FILES=500_000
 MAX_DIRS=100_000
 EPS=1e-12
 
+def git_marker(path):
+    # A worktree has a .git file; a checkout has a .git directory. Do not
+    # follow even a dangling .git symlink, and do not suppress access errors.
+    try:(path/".git").lstat()
+    except FileNotFoundError:return False
+    return True
+
 def private_root(path):
     q=Path(path).absolute()
-    require(not any(v.p._is_reparse(x) or not x.is_dir() or (x/".git").exists()
+    require(not any(v.p._is_reparse(x) or not x.is_dir() or git_marker(x)
         for x in (q,*q.parents)),"PRIVATE_SCOPE")
     return q
 
 def inventory(root):
     root=private_root(root)
     totals={"regular_files":0,"directories":0,"logical_bytes":0,
-        "encrypted_archive_bytes":0,"reparse_entries_skipped":0,"other_entries_skipped":0}
+        "encrypted_archive_bytes":0,"reparse_entries_skipped":0,"other_entries_skipped":0,
+        "nested_repository_subtrees_excluded":0}
     def failed(_):raise ValueError("INVENTORY_READ_ERROR")
     for folder,dirs,files in os.walk(root,followlinks=False,onerror=failed):
         totals["directories"]+=1
@@ -47,8 +55,9 @@ def inventory(root):
             q=Path(folder)/name
             if v.p._is_reparse(q):
                 dirs.remove(name);totals["reparse_entries_skipped"]+=1
-            else:
-                require(not (q/".git").exists(),"NESTED_REPOSITORY")
+            elif git_marker(q):
+                # Never descend into, inspect contents of or migrate this subtree.
+                dirs.remove(name);totals["nested_repository_subtrees_excluded"]+=1
         for name in files:
             q=Path(folder)/name
             if v.p._is_reparse(q):
@@ -61,8 +70,12 @@ def inventory(root):
             totals["logical_bytes"]+=info.st_size
             if q.suffix.lower() in (".twseenc",".v51enc",".v51fenc"):
                 totals["encrypted_archive_bytes"]+=info.st_size
-    return {**totals,"inventory_complete_for_regular_files":not (
-        totals["reparse_entries_skipped"] or totals["other_entries_skipped"]),
+    included_complete=not (totals["reparse_entries_skipped"] or totals["other_entries_skipped"])
+    return {**totals,"inventory_complete_for_included_regular_files":included_complete,
+        "inventory_complete_for_regular_files":bool(included_complete and not totals["nested_repository_subtrees_excluded"]),
+        "inventory_scope":"PRIVATE_ROOT_EXCLUDING_NESTED_GIT_SUBTREES",
+        "excluded_repository_bytes_measured":False,
+        "excluded_repository_data_require_separate_review":bool(totals["nested_repository_subtrees_excluded"]),
         "local_disk_free_bytes":shutil.disk_usage(root).free,
         "file_contents_read_for_inventory":0,"filenames_exported":0,
         "includes_environment_and_redundant_reports":True}
@@ -75,6 +88,8 @@ def capacity(inv):
         "private_data_copy_count":2,"projected_logical_bytes":projected,
         "remaining_scenario_bytes":DISK_BUDGET-projected,
         "within_disk_scenario":bool(inv["inventory_complete_for_regular_files"] and projected<=DISK_BUDGET),
+        "included_scope_within_disk_scenario":bool(inv["inventory_complete_for_included_regular_files"] and projected<=DISK_BUDGET),
+        "projection_excludes_unmeasured_repository_subtrees":bool(inv["nested_repository_subtrees_excluded"]),
         "provider_quota_verified":False,"migration_manifest_verified":False}
 
 def versions():
