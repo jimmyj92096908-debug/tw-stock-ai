@@ -50,6 +50,8 @@ def run(key,transport,*,seconds=90,clock=lambda:datetime.now(timezone.utc),
     if not isinstance(key,str) or not key.strip():raise ValueError("KEY_REQUIRED")
     bridge=c.Bridge();attempts=0;socket=None;reason="DURATION_COMPLETE"
     if not a.session(clock()):return report(bridge,"OUTSIDE_SESSION_CANDIDATE",0,seconds,simulated=simulated)
+    if should_stop is not None and should_stop():
+        return report(bridge,"USER_STOP",0,seconds,simulated=simulated)
     try:
         attempts=1
         socket=transport.create_connection(a.URL,timeout=2,
@@ -76,6 +78,8 @@ def run(key,transport,*,seconds=90,clock=lambda:datetime.now(timezone.utc),
                 if monotonic()-last>=SILENCE_CAP:
                     reason="MESSAGE_TIMEOUT";break
                 continue
+            if should_stop is not None and should_stop():
+                reason="USER_STOP";break
             if not raw:
                 reason="CONNECTION_CLOSED";break
             now=clock()
