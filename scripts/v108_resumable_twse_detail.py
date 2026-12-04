@@ -97,10 +97,13 @@ def run(root,parent,ledger,store,*,limit=MAX_REQUESTS,fetcher=g.fetch,pause=time
             x=read_job(folder,ident,remaining[ident]);results[ident]=x
             size+=sum(f.stat().st_size for f in folder.iterdir())
         require(size<=MAX_STORE,"STORE_CAP")
-        prior=len(results);attempts=0;blocked=None
+        prior=len(results);attempts=0;blocked=None;source_review=None
+        for ident,x in results.items():
+            if x["status"]!="EXPLICIT_CASH_UNIT_CANDIDATE":
+                source_review={"identity":list(ident),"status":x["status"]};break
         for ident in plan(remaining):
             if ident in results:continue
-            if attempts>=limit:break
+            if attempts>=limit or source_review is not None:break
             require(size+g.MAX+16384<=MAX_STORE and shutil.disk_usage(root).free>=MIN_FREE+g.MAX,"CAPACITY")
             if attempts:pause(5)
             attempts+=1
@@ -118,6 +121,8 @@ def run(root,parent,ledger,store,*,limit=MAX_REQUESTS,fetcher=g.fetch,pause=time
                 results[ident]=x
                 size+=sum(f.stat().st_size for f in folder.iterdir())
                 print(f"V108J {len(results)}/4581 {ident[1]} {ident[2]} {x['status']}",flush=True)
+                if x["status"]!="EXPLICIT_CASH_UNIT_CANDIDATE":
+                    source_review={"identity":list(ident),"status":x["status"]};break
             except (ValueError,OSError,requests.RequestException) as exc:
                 blocked={"identity":list(ident),"error_type":type(exc).__name__}
                 print("V108J STOP: reserved job requires review",flush=True)
@@ -125,7 +130,7 @@ def run(root,parent,ledger,store,*,limit=MAX_REQUESTS,fetcher=g.fetch,pause=time
         counts=Counter(x["status"] for x in results.values())
         arith=Counter(x.get("simple_reference_arithmetic","NOT_EVALUATED") for x in results.values())
         require(len(results)==prior+attempts-int(blocked is not None),"ATTEMPT_CONSERVATION")
-        return {"status":"V108J_BATCH_REVIEW" if blocked else "V108J_BATCH_COMPLETE",
+        return {"status":"V108J_BATCH_REVIEW" if blocked or source_review else "V108J_BATCH_COMPLETE",
             "parent_report_sha256":PARENT_SHA,"economics_candidate_sha256":e.PIN,
             "total_twse_ex_targets":4586,"prior_pilot_candidates":5,"batch_target_count":4581,
             "prior_saved_jobs":prior,"http_request_attempts":attempts,"new_saved_jobs":len(results)-prior,
@@ -133,7 +138,7 @@ def run(root,parent,ledger,store,*,limit=MAX_REQUESTS,fetcher=g.fetch,pause=time
             "status_counts":dict(counts),"reference_arithmetic_counts":dict(arith),
             "simple_economics_candidates":sum(x.get("simple_economics_candidate") is True for x in results.values()),
             "explicit_cash_candidates":sum(x.get("cash_per_share_candidate") is not None for x in results.values()),
-            "date_verified_candidates":0,"blocked_job":blocked,
+            "date_verified_candidates":0,"blocked_job":blocked,"source_review":source_review,
             "no_automatic_retries":True,"request_date_not_response_date_proof":True,
             "historical_coverage_verified":False,"historical_announcement_vintage_verified":False,
             "approved_total_return_rows":0,"approved_training_rows":0,"production_neon_writes":0,
