@@ -27,7 +27,11 @@ def positive_int(x):
     return type(x) is int and x>0
 
 class Probe:
-    def __init__(self):
+    def __init__(self,symbol=SYMBOL,exchange="TWSE",market="TSE"):
+        if (not isinstance(symbol,str) or len(symbol)!=4 or not symbol.isascii() or not symbol.isdigit()
+            or symbol in ("1589","1808") or (exchange,market) not in (("TWSE","TSE"),("TPEx","OTC"))):
+            raise ValueError("PROBE_IDENTITY_SCOPE")
+        self.symbol,self.exchange,self.market=symbol,exchange,market
         self.auth=False
         self.subscription=None
         self.last_serial=None
@@ -49,11 +53,11 @@ class Probe:
         if event=="authenticated":
             if self.auth:raise ValueError("DUPLICATE_AUTH")
             self.auth=True
-            return {"event":"subscribe","data":{"channel":"trades","symbol":SYMBOL}}
+            return {"event":"subscribe","data":{"channel":"trades","symbol":self.symbol}}
         if event=="subscribed":
             if not self.auth or self.subscription is not None or not isinstance(data,dict):
                 raise ValueError("SUBSCRIPTION_STATE")
-            if data.get("symbol")!=SYMBOL or data.get("channel")!="trades" or not isinstance(data.get("id"),str) or not data["id"]:
+            if data.get("symbol")!=self.symbol or data.get("channel")!="trades" or not isinstance(data.get("id"),str) or not data["id"]:
                 raise ValueError("SUBSCRIPTION_SCOPE")
             self.subscription=data["id"]
             return None
@@ -64,7 +68,7 @@ class Probe:
             raise ValueError("UNKNOWN_EVENT")
         if not self.auth or self.subscription is None or z.get("id")!=self.subscription or z.get("channel")!="trades":
             raise ValueError("DATA_SUBSCRIPTION")
-        if not isinstance(data,dict) or data.get("symbol")!=SYMBOL or data.get("type")!="EQUITY" or data.get("exchange")!="TWSE" or data.get("market")!="TSE":
+        if not isinstance(data,dict) or data.get("symbol")!=self.symbol or data.get("type")!="EQUITY" or data.get("exchange")!=self.exchange or data.get("market")!=self.market:
             raise ValueError("DATA_SCOPE")
         if event=="snapshot":
             self.counts["snapshot_not_live"]+=1
@@ -99,7 +103,7 @@ class Probe:
         ok=(stop=="PROBE_BUDGET_COMPLETE" and self.auth and self.subscription is not None
             and len(self.delays)>=3 and not any(self.counts[k] for k in ("stale_or_clock_review","duplicate_or_out_of_order","timestamp_review","nontrade_or_schema_review")))
         return {"status":"V112A_FRESH_TRADES_OBSERVED" if ok else "V112A_REVIEW_REQUIRED",
-            "source":"Fugle","symbol":SYMBOL,"channel":"trades","authenticated":self.auth,
+            "source":"Fugle","symbol":self.symbol,"channel":"trades","authenticated":self.auth,
             "subscription_acknowledged":self.subscription is not None,"stop_reason":stop,
             "provider_error_code":self.error_code,"counts":dict(self.counts),
             "last_fresh_price":self.last_price,"observed_timestamp_age_seconds_max":max(self.delays,default=None),
