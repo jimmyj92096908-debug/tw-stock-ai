@@ -117,7 +117,8 @@ def run(root,supplement,key,dual_path,baseline_path,audit_path,holding_path):
     require(panel.matrix_sha.hexdigest()==d.MATRIX_SHA and summary==baseline["markets"],"MATRIX_PARITY")
     print("V113B PINNED MATRIX REPLAY PASS",flush=True)
     checked=replay_2026(days,cal,baseline)
-    require(checked==94,"REPLAY_WINDOW_COUNT")
+    expected=sum(len(z["models"]["base15"]["windows"]) for z in baseline["results"] if z["year"]=="2026")
+    require(checked==expected and checked>0 and sum(len(z["models"]["base15"]["windows"]) for z in baseline["results"])==188,"REPLAY_WINDOW_COUNT")
     models=[fit_cutoff(days,cal,h,len(cal)-1) for h in c.HORIZONS]
     source_hashes={}
     for mod in (sys.modules[__name__],a,c,d,sys.modules[c.cross_rank.__module__]):
