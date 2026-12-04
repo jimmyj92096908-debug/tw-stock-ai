@@ -67,6 +67,22 @@ def csv_table(raw,month,cal):
             values[key]=value_decimal(r[z["column"]-1])
     return bases,values
 
+def month_context(cells,hr,hc,endcol):
+    """Only pre-header metadata may establish the month; never infer it from daily rows."""
+    result=set()
+    for row in cells[max(0,hr-3):hr]:
+        for q in row[hc:endcol]:
+            v=q.value
+            if isinstance(v,str):
+                result.update((int(a)+1911,int(b)) for a,b in
+                    re.findall(r"民國(\d{2,3})年(\d{1,2})月",norm(v)))
+            elif isinstance(v,(date,datetime)) and q.number_format in (
+                    '"民""國"e"年"mm"月"',r"mmmm\ yyyy"):
+                require(v.day==1 and (not isinstance(v,datetime) or
+                    (v.hour,v.minute,v.second,v.microsecond)==(0,0,0,0)),"MONTH_HEADER_DATE")
+                result.add((v.year,v.month))
+    return result
+
 def workbook_table(raw,month,cal):
     from openpyxl import load_workbook
     require(0<len(raw)<=MAX_RAW and raw.startswith(b"PK\x03\x04"),"XLSX_SIGNATURE")
@@ -91,11 +107,6 @@ def workbook_table(raw,month,cal):
             def txt(r,c):
                 v=cell(r,c).value
                 return "" if v is None else norm(str(v))
-            for row in cells:
-                for q in row:
-                    if isinstance(q.value,str):
-                        contexts.update((int(a)+1911,int(b)) for a,b in
-                            re.findall(r"民國(\d{2,3})年(\d{1,2})月",norm(q.value)))
             heads=[(r,c) for r,row in enumerate(cells) for c,q in enumerate(row)
                 if q.value is not None and norm(str(q.value))=="指數種類"]
             if not heads:
@@ -104,6 +115,9 @@ def workbook_table(raw,month,cal):
             for hr,hc in heads:
                 endrow=min((r for r,c in heads if r>hr and c==hc),default=len(cells))
                 endcol=min((c for r,c in heads if r==hr and c>hc),default=len(cells[hr]))
+                context=month_context(cells,hr,hc,endcol)
+                require(context=={tuple(map(int,month.split("-")))},"MONTH_CONTEXT")
+                contexts.update(context)
                 markers=[r for r in range(hr+1,endrow) if txt(r,hc)=="日期Day"]
                 require(len(markers)==1,"DAY_MARKER")
                 marker=markers[0]
