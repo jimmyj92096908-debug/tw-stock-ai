@@ -28,7 +28,7 @@ def diagnose(cal,tech,joined,bars,chips,available,*,tail=TAIL):
     rows=[]
     for i in range(len(cal)-tail,len(cal)):
         for m in MARKETS:
-            price={s for (market,s),z in bars.items() if market==m and np.all(z[i]>0)}
+            price={s for (market,s),z in bars.items() if market==m and np.all(z[i,:2]>0)}
             t=tech.get((m,cal[i]),set())
             n={s for (market,s),z in chips.items() if market==m and np.isfinite(z[i-1]).all()}
             j=joined.get((m,cal[i]),set())
@@ -36,7 +36,9 @@ def diagnose(cal,tech,joined,bars,chips,available,*,tail=TAIL):
             missing=dependencies(cal,i,available[m])
             require(not missing or not n,"CACHE_WINDOW_PARITY")
             rows.append({"market":m,"date":cal[i],"chip_source_date":cal[i-1],
-                "positive_price_rows":len(price),"technical_rows":len(t),
+                "positive_price_rows":len(price),"positive_volume_price_rows":sum(
+                    int(z[i,2]>0) for (market,s),z in bars.items() if market==m and s in price),
+                "technical_rows":len(t),
                 "normalized_prior_chip_rows":len(n),"joined_feature_rows":len(j),
                 "technical_without_prior_chip":len(t-n),"prior_chip_without_technical":len(n-t),
                 "price_without_technical":len(price-t),
