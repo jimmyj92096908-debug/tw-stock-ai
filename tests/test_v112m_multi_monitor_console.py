@@ -44,14 +44,37 @@ class MultiConsole(unittest.TestCase):
         two=m.chart_data(v,"2330",1,2)
         other=m.chart_data(v,"6488",1,2)
         self.assertEqual([r["close"] for r in one["rows"]],["100","102","101","104","103"])
-        self.assertEqual([r["close"] for r in two["rows"]],["108","107","109"])
-        self.assertEqual([r["close"] for r in other["rows"]],["495","497","496"])
+        self.assertEqual([r["close"] for r in two["rows"]],["108","107"])
+        self.assertEqual([r["close"] for r in other["rows"]],["495","497"])
         self.assertTrue(two["rows"][0]["partial_start"])
         self.assertTrue(all(r["volume"]==10 for r in two["rows"]))
         self.assertFalse(two["segments_merged"])
         self.assertFalse(two["active"])
         self.assertFalse(two["completeness_verified"])
         self.assertTrue(all(not r["completeness_verified"] for r in two["rows"]))
+
+    def test_unfinished_minute_never_finalized_on_disconnect(self):
+        d=m.Demo()
+        while d.index<len(m.TIMELINE)-1:d.step()
+        before=d.view()
+        self.assertEqual(before["simulated_at"],"2026-12-07T09:07:20+08:00")
+        for sid,expected,last in (("2330",["108","107"],"109"),("6488",["495","497"],"496")):
+            bars=d.recovery.router.children[sid].bars.snapshot()
+            forming=[r for r in bars["forming"] if r["period_minutes"]==1]
+            self.assertEqual(len(forming),1)
+            self.assertEqual(forming[0]["end"].isoformat(),"2026-12-07T09:08:00+08:00")
+            self.assertEqual(str(forming[0]["close"]),last)
+            self.assertEqual([r["close"] for r in m.chart_data(before,sid,1,2)["rows"]],expected)
+        after=d.step()
+        self.assertEqual(after["simulated_at"],"2026-12-07T09:07:30+08:00")
+        self.assertIsNone(after["recovery"]["active_segment"])
+        self.assertEqual(after["segments"][2],before["segments"][2])
+        for row in m.display_rows(after):
+            self.assertIsNone(row["current"])
+            self.assertEqual(row["historical_generation"],2)
+            self.assertEqual(row["historical"],{"2330":"109","6488":"496"}[row["symbol"]])
+        self.assertEqual([r["close"] for r in m.chart_data(after,"2330",1,2)["rows"]],["108","107"])
+        self.assertEqual([r["close"] for r in m.chart_data(after,"6488",1,2)["rows"]],["495","497"])
 
     def test_periods_no_fabricated_longer_bars(self):
         _,views=replay();v=views[-1]
