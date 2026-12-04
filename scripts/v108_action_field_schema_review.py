@@ -63,7 +63,9 @@ class Inventory:
 
 def annual_rows(raw,lo,hi,expected):
     obj=decode(raw)
-    require(obj.get("stat")=="OK" and obj.get("fields")==list(FIELDS),"ANNUAL_SCHEMA")
+    candidates=obj.get("tables",[obj])
+    require(obj.get("stat")=="OK" and isinstance(candidates,list) and len(candidates)==1
+        and isinstance(candidates[0],dict) and candidates[0].get("fields")==list(FIELDS),"ANNUAL_SCHEMA")
     rows=a.receipt.tables(obj,"reduction")
     admitted={};other=[]
     for row in rows:
@@ -133,6 +135,9 @@ def main():
         and not args.output.exists() and not args.output.is_symlink(),"OUTPUT_SCOPE")
     r=run(args.root,args.supplement,args.inventory,args.annual)
     p.write_json(args.output,r)
-    print(json.dumps(r,ensure_ascii=False,indent=2,allow_nan=False));print(args.output)
+    compact={k:v for k,v in r.items() if k not in ("frozen_field_review","annual_field_review")}
+    for k in ("annual_field_review","frozen_field_review"):
+        compact[k]={n:v for n,v in r[k].items() if n!="field_observation_counts"}
+    print(json.dumps(compact,ensure_ascii=False,indent=2,allow_nan=False));print(args.output)
 
 if __name__=="__main__":main()
