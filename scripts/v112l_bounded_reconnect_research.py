@@ -4,6 +4,7 @@ This is a transport-independent state machine, not a real socket driver.
 Only confirmed-closed, acknowledged connections can retry transient losses.
 Every new generation starts with a new router; no bars or serials are merged.
 """
+from copy import deepcopy
 from datetime import timedelta
 import json
 from scripts import v112k_multi_symbol_stream_router as k
@@ -54,8 +55,11 @@ class Recovery:
         self.state="TERMINAL";self.reason=reason;self.clock=now
 
     def _time_gate(self,now):
-        now=self._valid_time(now)
         if self.state=="TERMINAL":raise ValueError("TERMINAL")
+        try:now=self._valid_time(now)
+        except (TypeError,ValueError):
+            self._terminal("CLOCK_REVIEW",self.clock)
+            raise
         if not self._within(now):
             self._terminal("SESSION_OR_BUDGET_END",now)
             raise ValueError("SESSION_OR_BUDGET_END")
@@ -76,10 +80,9 @@ class Recovery:
         return self.generation
 
     def _active(self,generation,now):
-        now=self._time_gate(now)
         if self.state!="ACTIVE" or type(generation) is not int or generation!=self.generation:
             raise ValueError("GENERATION_SCOPE")
-        return now
+        return self._time_gate(now)
 
     def receive(self,generation,raw,now):
         now=self._active(generation,now)
@@ -98,9 +101,14 @@ class Recovery:
     def disconnect(self,generation,reason,now,*,socket_closed_declared):
         if type(socket_closed_declared) is not bool or not isinstance(reason,str):
             raise ValueError("DISCONNECT_SCOPE")
-        now=self._valid_time(now)
         if self.state!="ACTIVE" or type(generation) is not int or generation!=self.generation:
             raise ValueError("GENERATION_SCOPE")
+        try:now=self._valid_time(now)
+        except (TypeError,ValueError):
+            self._terminal("CLOCK_REVIEW",self.clock)
+            raise
+        if reason not in (*RETRYABLE,"PROVIDER_ERROR","TRANSPORT_OR_SCHEMA_REVIEW","AUTH_OR_SUBSCRIBE_TIMEOUT","USER_STOP","SESSION_BOUNDARY","DURATION_COMPLETE","MESSAGE_CAP","CLOSE_REVIEW"):
+            reason="UNCLASSIFIED_DISCONNECT"
         acknowledged=self.router.auth and self.router.ack and not self.router.failed
         self._retire(reason,now,socket_closed_declared)
         self.clock=now;self.reason=reason
@@ -131,7 +139,7 @@ class Recovery:
             "max_reconnects":len(BACKOFF),"backoff_seconds":list(BACKOFF),
             "next_attempt_not_before":self.not_before.isoformat() if self.state=="BACKOFF" else None,
             "socket_close_confirmation_required":self.close_required,
-            "active_segment":q,"retired_segments":list(self.history),
+            "active_segment":q,"retired_segments":deepcopy(self.history),
             "current_prices_available":bool(q and q["all_prices_current_candidates"]),
             "within_session_budget":self._within(now),
             "segments_merged":False,"missing_ticks_imputed":False,
