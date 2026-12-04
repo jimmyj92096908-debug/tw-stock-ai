@@ -126,11 +126,15 @@ def run(root,folder,recent,parent,out):
         ledger=Ledger();manifest=[];counts=Counter();per_year=defaultdict(Counter);placeholder_dates=[]
         last_receipts={f"{r['month']}-{r['market']}-{r['kind']}":r for r in report["new_receipts"]}
         require(set(last_receipts)=={f"2026-10-{m}-{k}" for m,k in p.URLS},"LAST_BATCH_ROSTER")
+        recovered={r["job"]:r for r in report["recovered_receipts"]}
+        require(set(recovered)==set(hist.REVIEWED_PLACEHOLDER_PINS),"RECOVERED_ROSTER")
         for i,(name,(m,k,month)) in enumerate(sorted(expected.items()),1):
             path=store/name
+            require(path.is_dir() and not p._is_reparse(path),"JOB_FOLDER")
             require({x.name for x in path.iterdir()}=={"source.raw","receipt.json"},"JOB_FILES")
             r=hist.replay_reviewed_placeholder(path) if name in hist.REVIEWED_PLACEHOLDER_PINS else hist.read_job(path,m,k,month,fields)
             if name in last_receipts:require(r==last_receipts[name],"LAST_BATCH_RECEIPT_PARITY")
+            if name in recovered:require({"job":name,**r}==recovered[name],"RECOVERED_RECEIPT_PARITY")
             raw=p.read_bounded(path/"source.raw",p.MAX)
             require(p.sha(raw)==r["sha256"],"RAW_HASH")
             s=r["summary"];label=m+"/"+k
@@ -159,6 +163,11 @@ def run(root,folder,recent,parent,out):
                 raw=canonical(x)+b"\n";written+=len(raw)
                 require(written<=MAX_OUTPUT,"OUTPUT_CAP")
                 f.write(raw);h.update(raw);n+=1
+        require(n==len(ledger.groups),"EVENT_COUNT")
+        replay=hashlib.sha256()
+        with (out/"events.jsonl").open("rb") as f:
+            for chunk in iter(lambda:f.read(65536),b""):replay.update(chunk)
+        require(replay.hexdigest()==h.hexdigest(),"EVENT_READBACK")
         p.write_json(out/"manifest.json",manifest)
         p.write_json(out/"no-new-notice-dates.json",placeholder_dates)
         result={"status":"V107E_RETROSPECTIVE_RECONCILIATION_COMPLETE","verified_source_month_jobs":len(manifest),
