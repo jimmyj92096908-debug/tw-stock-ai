@@ -77,6 +77,10 @@ class PriceBasis(unittest.TestCase):
         self.assertEqual(x["counts"]["joint/EXACT_REFERENCE_ARITHMETIC"],1)
         self.assertEqual(v.D(x["mean_bridge_diagnostics"]["theoretical_holding_value_change"]),0)
         with self.assertRaisesRegex(ValueError,"DUPLICATE_ISSUER"):s.issuer(E[:2],{})
+    def test_pinned_digest_format(self):
+        for value in (v.PARENT_SHA,v.PIN,v.SNAPSHOT_HASH):
+            self.assertRegex(value,r"^[0-9a-f]{64}$")
+        self.assertEqual(v.PARENT_SHA,"4ce01734431b5779bddd66f96845274e364f6dbc2a5f753e64908dd90cd1d2f2")
     def test_parent_tamper(self):
         with patch.object(v.p,"read_bounded",return_value=b"{}"),self.assertRaisesRegex(ValueError,"PARENT_SHA"):
             v.parent_gate(Path("."))
