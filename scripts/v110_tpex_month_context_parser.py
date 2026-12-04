@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 from scripts import v110_tpex_sector_source_pilot as h
+from scripts.v110_resumable_sector_history import decode
 
 p=h.p
 require=h.require
@@ -99,7 +100,7 @@ def run(root,archive,inputs,parent):
     require(parent.parent==root and not p._is_reparse(parent),"PARENT_SCOPE")
     raw=p.read_bounded(parent,8*1024*1024)
     require(p.sha(raw)==PARENT_SHA,"V110H_PARENT_SHA")
-    r=h.g.b.decode(raw)
+    r=decode(raw)
     require(r["status"]=="V110H_TPEX_SECTOR_SCHEMA_REVIEW" and r["pilot_months"]==3
         and r["pilot_reference_dates"]==46 and r["pilot_matched_dates"]==0
         and r["model_release"]=="BLOCKED","PARENT_GATE")
