@@ -60,6 +60,29 @@ def lifecycle(cal,i,lookup,setup,record):
             "held_beyond_day20":n>f.H}
     return out
 
+def signal_summary(values):
+    # These are signal-path observations, not distinct independent dates.
+    z=e.daily_summary(values)
+    return {k.replace("dates","signals").replace("leave_one_date_out","leave_one_signal_out"):v
+        for k,v in z.items()}
+
+def marked_net(path):
+    if path["status"]=="EXITED_SCENARIO":return path["realized_net"]
+    if path["status"]=="OPEN_CENSORED":return net(path["mark_to_market_gross"])
+    return None
+
+def common_mark_comparison(rows):
+    entries=[r for r in rows if r["entry_status"]=="ASSUMED_ENTRY_COMPLETE"]
+    common=[r for r in entries if all(marked_net(r["policies"][k]) is not None for k in POLICIES)]
+    return {"entered_signals":len(entries),"common_observed_signals":len(common),
+        "excluded_unknown_signals":len(entries)-len(common),
+        "hold20_net":signal_summary([r["baseline_net"]["hold20"] for r in common]),
+        "dynamic_net_with_hypothetical_cutoff_liquidation":{k:signal_summary([
+            marked_net(r["policies"][k]) for r in common]) for k in POLICIES},
+        "paired_delta_vs_hold20":{k:signal_summary([
+            marked_net(r["policies"][k])-r["baseline_net"]["hold20"] for r in common]) for k in POLICIES},
+        "open_marks_are_not_realized":True,"different_holding_lengths":True}
+
 def describe(rows):
     out={}
     for name in POLICIES:
@@ -72,13 +95,13 @@ def describe(rows):
             "realized_exit_count":len(exits),"open_at_cutoff_count":len(marks),
             "unknown_path_count":counts["UNKNOWN_MISSING_SESSION"],
             "held_beyond_20_observed":sum(r.get("held_beyond_day20",False) for r in paths),
-            "exited_holding_sessions":e.daily_summary([r["holding_sessions"] for r in exits]),
-            "exited_only_net":e.daily_summary([r["realized_net"] for r in exits]),
-            "open_only_unrealized_gross":e.daily_summary([r["mark_to_market_gross"] for r in marks]),
-            "exit_only_delta_vs_same_signal_hold20":e.daily_summary([
+            "exited_holding_sessions":signal_summary([r["holding_sessions"] for r in exits]),
+            "exited_only_net":signal_summary([r["realized_net"] for r in exits]),
+            "open_only_unrealized_gross":signal_summary([r["mark_to_market_gross"] for r in marks]),
+            "exit_only_delta_vs_same_signal_hold20":signal_summary([
                 r["policies"][name]["realized_net"]-r["baseline_net"]["hold20"]
                 for r in rows if r["policies"][name]["status"]=="EXITED_SCENARIO"]),
-            "exit_only_delta_vs_day20_same_policy":e.daily_summary([
+            "exit_only_delta_vs_day20_same_policy":signal_summary([
                 r["realized_net"]-r["day20_comparison_net"] for r in exits])}
     return out
 
@@ -109,7 +132,7 @@ def run(root,supplement,key,dual,baseline,prior_f,prior_g):
         rows=[r for r in records if r["date"].startswith(year)]
         require(len(rows)==expected,"YEAR_COUNTS")
         results.append({"year":year,"signals":len(rows),"entry_status_counts":dict(Counter(r["entry_status"] for r in rows)),
-            "policies":describe(rows)})
+            "policies":describe(rows),"common_mark_comparison":common_mark_comparison(rows)})
     return {"status":"V111H_DYNAMIC_HOLDING_RESEARCH_COMPLETE","parent_sha256":PARENT_SHA,
         "baseline_sha256":d.PARENT_SHA,"matched_matrix_sha256":d.MATRIX_SHA,"research_rows":c.TOTAL,
         "replayed_market_windows":798,"replayed_screened_rows":522085,"signals":96,
