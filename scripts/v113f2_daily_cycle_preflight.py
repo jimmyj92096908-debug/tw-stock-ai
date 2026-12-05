@@ -16,6 +16,14 @@ f=x.f;d=x.d;daily=x.daily;seed=x.seed;require=x.require
 KIND="V113F2_SYNTHETIC_ONLY"
 DAYS=("2026-12-07","2026-12-08")
 
+def synthetic_close(sid,i):
+    # Integer cents first; conversion once gives a canonical decimal string
+    # for the existing Decimal(str(price)) four-place validation.
+    require(type(i) is int and i in (0,1),"SYNTHETIC_DAY_INDEX")
+    require(isinstance(sid,str) and len(sid)==4 and sid.isascii()
+        and sid.isdigit() and 0<=int(sid)%100<=11,"SYNTHETIC_ID_SCOPE")
+    return (1000+3*(int(sid)%100)+10*i)/100
+
 def scores_for(groups,models,day,lag):
     require([g["market"] for g in groups]==list(x.a.MARKETS),"SYNTHETIC_MARKETS")
     out=[]
@@ -100,7 +108,7 @@ def run(folder,models):
         # Introduce cross-sectional and time variation using only synthetic bars.
         for market_rows in body["prices"].values():
             for (_,sid),bar in market_rows.items():
-                bar["close"]=10.+(int(sid)%100)*.03+i*.1
+                bar["close"]=synthetic_close(sid,i)
                 bar["volume"]=10000+int(sid)%100*100+i*100
         groups,nr,nc,nq,counts=x.advance_candidate(cal,records,chip,queue,body,day,cal+[day],minimum=1)
         scores=scores_for(groups,models,day,cal[-1])
