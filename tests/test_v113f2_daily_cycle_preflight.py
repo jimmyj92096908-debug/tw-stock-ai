@@ -16,6 +16,21 @@ def candidate():
     return args[-1],r,chip,q,groups,scores
 
 class DailyCycle(unittest.TestCase):
+    def test_synthetic_price_precision_both_sessions(self):
+        from scripts.v51_next_session_technical import scaled_prices
+        from decimal import Decimal
+        for i in (0,1):
+            for base in (2000,3000):
+                for j in range(12):
+                    price=c.synthetic_close(str(base+j),i)
+                    bar={"open":10.,"high":11.,"low":9.,"close":price}
+                    self.assertEqual(scaled_prices(bar)[-1],100000+300*j+1000*i)
+                    self.assertEqual(Decimal(str(price))*100,1000+3*j+10*i)
+        with self.assertRaisesRegex(ValueError,"PRICE_PRECISION"):
+            scaled_prices({"open":10.,"high":11.,"low":9.,"close":10.00001})
+        with self.assertRaisesRegex(ValueError,"SYNTHETIC_ID_SCOPE"):
+            c.synthetic_close("2099",0)
+
     def test_two_session_cycle(self):
         with TemporaryDirectory() as t:
             r=c.run(Path(t),model_fixture()[1])
