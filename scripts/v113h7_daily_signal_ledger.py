@@ -187,8 +187,16 @@ def preflight(root):
 
 def persist(path,obj):
     raw=g.canonical(obj)
-    require(len(raw)<=MAX_REPORT and not v.p._is_reparse(path),"REPORT_SCOPE")
-    if not path.exists():l.a.e.t.write_once(path,raw)
+    require(len(raw)<=MAX_REPORT,"REPORT_SCOPE")
+    o.safe_dir(path.parent)
+    # lstat raises for a not-yet-created output. Only absence is permitted;
+    # permission errors, symlinks (including dangling ones), and junctions
+    # must not be treated as a new output.
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        l.a.e.t.write_once(path,raw)
+    require(not v.p._is_reparse(path) and path.is_file(),"REPORT_SCOPE")
     require(o.read(path,MAX_REPORT)==obj,"SIGNAL_LEDGER_DRIFT")
     return f.file_sha(path)
 
