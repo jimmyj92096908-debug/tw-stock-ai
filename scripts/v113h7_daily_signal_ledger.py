@@ -231,7 +231,27 @@ def run(root,paths,reg,history,old,secret,models,day,now):
             target=work/(session+".json")
             if j<idx:require(target.is_file(),"SIGNAL_PRIOR_MISSING")
             parent=persist(target,result)
-        return {**{k:z for k,z in result.items() if k not in ("books","new_signals")},"report_sha256":parent}
+        return {**{k:z for k,z in result.items() if k not in ("books","new_signals")},"report_sha256":parent,
+        "signal_ledger_advanced":True,"new_research_paths":sum(w["selection_count"] for w in windows[-4:])}
+
+def synthetic_preflight(models):
+    from tests.test_v113f1_checkpoint_resume import fixture
+    cal,rec,chip,queue,template,_,_=fixture()
+    state=(cal,rec,chip,queue);windows=[];books=[];sources={}
+    for i,day in enumerate(h.c.schedule()[:6]):
+        source=h.c.synthetic_source(template,day,i)
+        state,groups,scores,_=h.transition(state,source,models,day,minimum=1)
+        sources[day]=source
+        windows,books=step(windows,books,groups,scores,sources,day)
+    endpoints=sum(w["endpoint_date_candidate"] is not None for w in books)
+    complete=sum(w.get("quote_liquidation_complete",False) for w in books)
+    require(len(windows)==len(books)==24 and sum(w["selection_count"] for w in windows)==72
+        and endpoints==complete==2 and all(w["settled"] is False and w["net_return"] is None
+        and w["actual_fills"]==0 for w in books),"SYNTHETIC_LEDGER_SCOPE")
+    return {"synthetic_sessions":6,"synthetic_signal_windows":24,"synthetic_selected_paths":72,
+        "synthetic_endpoint_windows":endpoints,"synthetic_quote_liquidation_complete_windows":complete,
+        "synthetic_frozen_model_replay":True,"synthetic_windows_sha256":g.digest(windows),
+        "synthetic_books_sha256":g.digest(books)}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -264,7 +284,9 @@ def main():
     else:
         out=z.output.absolute()
         require(out.parent==root and out.suffix==".json" and not out.exists() and not out.is_symlink(),"OUTPUT_SCOPE")
-        result={**common,"status":"V113H7_DAILY_SIGNAL_PREFLIGHT_COMPLETE",
+        _,models=v.load(paths["artifact"])
+        synthetic=synthetic_preflight(models)
+        result={**common,**synthetic,"status":"V113H7_DAILY_SIGNAL_PREFLIGHT_COMPLETE",
             "new_signal_windows":0,"new_research_paths":0,"real_vaults_opened":0,
             "signal_ledger_advanced":False}
         o.write(out,result);result={**result,"report_sha256":f.file_sha(out)}
