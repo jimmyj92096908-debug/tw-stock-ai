@@ -2,6 +2,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from scripts import v113h7_daily_signal_ledger as z
 from tests.test_v113f1_checkpoint_resume import fixture
 from tests.test_v113d6_post_cutoff_research_inference import fixture as models_fixture
@@ -86,5 +87,29 @@ class Signals(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"SIGNAL_LEDGER_DRIFT"):
                 z.persist(p,{"complete":False})
             self.assertEqual(z.o.read(p),obj)
+
+    def test_persist_reparse_rejected_without_overwrite(self):
+        with TemporaryDirectory() as t:
+            p=Path(t)/"report.json";p.write_bytes(b"keep")
+            real=z.v.p._is_reparse
+            with patch.object(z.v.p,"_is_reparse",side_effect=lambda q:True if q==p else real(q)):
+                with self.assertRaisesRegex(ValueError,"REPORT_SCOPE"):z.persist(p,{"complete":True})
+            self.assertEqual(p.read_bytes(),b"keep")
+
+    def test_persist_existing_directory_rejected(self):
+        with TemporaryDirectory() as t:
+            p=Path(t)/"report.json";p.mkdir()
+            with self.assertRaisesRegex(ValueError,"REPORT_SCOPE"):z.persist(p,{"complete":True})
+            self.assertTrue(p.is_dir())
+
+    def test_persist_new_file_and_size_limit(self):
+        with TemporaryDirectory() as t:
+            p=Path(t)/"report.json"
+            with patch.object(z,"MAX_REPORT",1):
+                with self.assertRaisesRegex(ValueError,"REPORT_SCOPE"):z.persist(p,{"complete":True})
+            self.assertFalse(p.exists())
+            pin=z.persist(p,{"complete":True})
+            self.assertEqual(pin,z.f.file_sha(p))
+            self.assertEqual(z.o.read(p),{"complete":True})
 
 if __name__=="__main__":unittest.main()
