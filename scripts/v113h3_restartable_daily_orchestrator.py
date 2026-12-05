@@ -90,6 +90,17 @@ def file_stage(path,expected):
     require(read(path)==expected,"STAGE_REPLAY_DRIFT")
     return r.f.file_sha(path)
 
+def check_stage_order(work):
+    names=("sources","state","ledger.json","report.json")
+    present=[(work/n).exists() or (work/n).is_symlink() for n in names]
+    require(present==sorted(present,reverse=True),"MISSING_EARLIER_STAGE_REVIEW")
+    for n,exists in zip(names,present,strict=True):
+        if exists:
+            q=work/n
+            require(not v.p._is_reparse(q),"STAGE_PATH_SCOPE")
+            if n in ("sources","state"):safe_dir(q)
+            else:require(q.is_file(),"STAGE_FILE_SCOPE")
+
 def capture_stage(work,now):
     def produce(q):
         entries,n=h.capture(q,DAY)
@@ -141,6 +152,7 @@ def run(root,vault,*,now=lambda:datetime.now(timezone.utc)):
     with lock(root):
         work=root/WORK
         work.mkdir(exist_ok=True);safe_dir(work)
+        check_stage_order(work)
         # A prior incomplete or tampered stage never triggers a replacement.
         pin,source=capture_stage(work,now)
         from scripts.twse_archive_key_vault import load_archive_key_hex
