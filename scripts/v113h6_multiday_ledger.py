@@ -22,6 +22,7 @@ WORK="v113h6-ledger-chain"
 
 def append_window(w,old,sources,days):
     day=days[-1]
+    require(old["rows_sha256"]==g.digest(old["rows"]) and old["selected_sha256"]==w["selected_sha256"],"PARENT_WINDOW_DIGEST")
     if old["endpoint_date_candidate"] is not None:
         require(old["endpoint_date_candidate"] in days[:-1],"ENDPOINT_SCOPE")
         return deepcopy(old)
@@ -94,6 +95,7 @@ def append_window(w,old,sources,days):
 
 
 def step(reg,old,sources,day):
+    require(day in h.c.schedule(),"DATE_SCOPE")
     dates=[*d.DATES,*h.c.schedule()[:h.c.schedule().index(day)+1]]
     require(day in sources and set(sources)==set(dates),"SOURCE_SCOPE")
     windows=[append_window(w,z,sources,dates) for w,z in zip(reg["windows"],old,strict=True)]
@@ -159,8 +161,9 @@ def run(root,paths,reg,sources,windows,secret,models,day,now):
             require(nxt[0]==state[0]+[session] and scores==h.score(groups,models,session,state[0][-1]),"STATE_CHAIN_REPLAY")
             state=nxt;state_parent=pin
             sources={**sources,session:source}
-            windows=step(reg,windows,sources,session)
-            if j==0:require(windows==l.advance(reg,o.preflight(root)[4],
+            previous=windows
+            windows=step(reg,previous,sources,session)
+            if j==0:require(windows==l.advance(reg,previous,
                 {k:sources[k] for k in d.DATES},source),"H2_FIRST_DAY_PARITY")
             expected=report(session,windows,pin,cap,ledger_parent)
             target=work/(session+".json")
