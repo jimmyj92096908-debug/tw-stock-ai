@@ -82,7 +82,7 @@ Neon PostgreSQL · twstock
 可使用 `scripts/investment_model_pipeline.py` 完整執行**模型證據驗證 → 歷史排名 → 個股籌碼／綜合評分日期核對 → JSON 研究報告**。預設完全離線，不需 Neon 或 LINE 密碼：
 
 ```bash
-python scripts/investment_model_pipeline.py --output research-model-status.json
+PYTHONPATH=. python scripts/investment_model_pipeline.py --output research-model-status.json
 ```
 
 若已取得適當的唯讀資料庫憑證，可經明確環境旗標 `INVESTMENT_MODEL_READONLY=yes` 以單一 PostgreSQL 唯讀快照查詢實際 2330 資料，輸出 `research-model-live.json`，不會寫入 Neon 或發送 LINE。
